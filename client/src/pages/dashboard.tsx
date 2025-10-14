@@ -104,7 +104,7 @@ export default function Dashboard() {
   // Start scraping mutation
   const startScrapingMutation = useMutation({
     mutationFn: async () => {
-      const response = await apiRequest("POST", "/api/scraping/start", {});
+      const response = await apiRequest("POST", "/api/scraping/start", {}) as unknown;
       return response as { sessionId: string };
     },
     onSuccess: (data) => {
@@ -161,7 +161,7 @@ export default function Dashboard() {
           {/* Right column: Main content */}
           <div className="lg:col-span-2 space-y-6">
             <ControlPanel
-              status={session?.status || "idle"}
+              status={(session?.status as "idle" | "running" | "error" | "completed") || "idle"}
               onStart={() => startScrapingMutation.mutate()}
               onStop={() => stopScrapingMutation.mutate()}
               isLoading={startScrapingMutation.isPending || stopScrapingMutation.isPending}
