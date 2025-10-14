@@ -137,9 +137,21 @@ npm run dev
 - ✅ In-app уведомления о завершении с summary результатов
 - ✅ Планировщик автоматического запуска (interval-based scheduler)
 
-## Известные ограничения
-- ⚠️ Playwright требует системные библиотеки недоступные в Replit environment
-- 💡 Для production deployment рекомендуется использование:
-  - Docker контейнер с установленными Playwright dependencies
-  - Dedicated server с полной поддержкой headless browsers
-  - Cloud environment (AWS, GCP, Azure) с playwright-driver
+## Playwright Setup в Replit
+✅ **Playwright полностью работает в Replit!**
+
+### Установленные системные зависимости:
+- chromium, ffmpeg, harfbuzz, icu, glib
+- freetype, fontconfig, dbus, nss
+- libxkbcommon, mesa (для GBM)
+- cups, alsa-lib, at-spi2-atk
+- gtk3, gdk-pixbuf, cairo
+
+### Установка:
+1. Системные зависимости установлены через packager_tool
+2. Playwright браузер: `npx playwright install chromium`
+3. Browser args: `--no-sandbox`, `--disable-setuid-sandbox`, `--disable-dev-shm-usage`
+
+### Production Deployment:
+- Можно деплоить в Replit с текущей конфигурацией
+- Для масштабирования: Docker/Cloud (AWS, GCP, Azure) с теми же зависимостями

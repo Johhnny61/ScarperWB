@@ -1,0 +1,86 @@
+Как запустить Playwright с Node.js в Replit
+Шаг 1: Создание и настройка проекта
+Создайте новый проект в Replit, выбрав официальный шаблон "Node.js".
+
+Откройте конфигурационный файл replit.nix (если его нет, создайте).
+
+Замените его содержимое на этот код. Он почти идентичен предыдущему, только вместо Python мы указываем Node.js:
+
+Nix
+
+{ pkgs }: {
+  deps = [
+    # Указываем Node.js вместо Python
+    pkgs.nodejs-18_x 
+
+    # Системные зависимости для Playwright/Chromium (остаются те же)
+    pkgs.chromium
+    pkgs.ffmpeg
+    pkgs.harfbuzz
+    pkgs.icu
+    pkgs.glib
+    pkgs.freetype
+    pkgs.fontconfig
+    pkgs.dbus
+    pkgs.nss
+    pkgs.xorg.libx11
+    pkgs.xorg.libxcomposite
+    pkgs.xorg.libxcursor
+    pkgs.xorg.libxdamage
+    pkgs.xorg.libxext
+    pkgs.xorg.libxfixes
+    pkgs.xorg.libxi
+    pkgs.xorg.libxrandr
+    pkgs.xorg.libxrender
+    pkgs.xorg.libxss
+    pkgs.xorg.libxtst
+    pkgs.cups
+    pkgs.alsa-lib
+    pkgs.at-spi2-atk
+    pkgs.gtk3
+    pkgs.gdk-pixbuf
+    pkgs.cairo
+    pkgs.pango
+  ];
+}
+Шаг 2: Установка Playwright и браузеров
+Откройте вкладку Shell.
+
+Установите Playwright с помощью npm (пакетный менеджер Node.js):
+
+Bash
+
+npm install playwright
+Скачайте браузеры с помощью npx (инструмент для запуска пакетов Node.js):
+
+Bash
+
+npx playwright install
+Шаг 3: Написание и запуск кода
+Теперь вы можете писать код в файле index.js.
+
+Пример:
+Этот код делает то же самое, что и пример на Python: заходит на сайт и делает скриншот.
+
+JavaScript
+
+const { chromium } = require('playwright');
+
+(async () => {
+  // Запускаем браузер. В Replit headless: true - обязательно
+  const browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage();
+
+  console.log("✅ Перехожу на сайт...");
+  await page.goto('https://playwright.dev/');
+  
+  const pageTitle = await page.title();
+  console.log(`✅ Название страницы: ${pageTitle}`);
+
+  console.log("📸 Делаю скриншот...");
+  await page.screenshot({ path: 'screenshot.png' });
+  console.log("✅ Скриншот сохранен в файл screenshot.png");
+
+  await browser.close();
+})();
+Нажмите "Run", и после выполнения скрипта в проекте появится файл screenshot.png.

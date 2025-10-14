@@ -9,8 +9,8 @@ interface ScraperOptions {
   onProgress: (data: { totalSellers: number; processedSellers: number; qualifiedSellers: number }) => void;
 }
 
-// Demo mode - simulate scraping without Playwright
-const DEMO_MODE = process.env.DEMO_MODE === 'true';
+// Demo mode disabled - Playwright is now working!
+const DEMO_MODE = false;
 
 // Demo sellers data
 const DEMO_SELLERS = [
@@ -37,7 +37,10 @@ export class WildberriesScraper {
 
     try {
       onLog("info", "Запуск браузера...");
-      this.browser = await chromium.launch({ headless: true });
+      this.browser = await chromium.launch({ 
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+      });
       const context = await this.browser.newContext();
       const page = await context.newPage();
 

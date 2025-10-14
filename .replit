@@ -4,7 +4,7 @@ hidden = [".config", ".git", "generated-icon.png", "node_modules", "dist"]
 
 [nix]
 channel = "stable-24_05"
-packages = ["playwright-driver"]
+packages = ["playwright-driver", "chromium", "ffmpeg", "harfbuzz", "icu", "glib", "freetype", "fontconfig", "dbus", "nss", "cups", "alsa-lib", "at-spi2-atk", "gtk3", "gdk-pixbuf", "cairo", "libxkbcommon", "mesa"]
 
 [deployment]
 deploymentTarget = "autoscale"
