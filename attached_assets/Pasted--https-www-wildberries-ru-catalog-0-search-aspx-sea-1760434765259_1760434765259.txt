@@ -1,0 +1,33 @@
+Нужен скрипт который будет заходить на страницу https://www.wildberries.ru/catalog/0/search.aspx?search=%D0%BF%D0%BB%D0%B0%D1%82%D1%8C%D1%8F, которая будет в секретах (в переменных)
+
+открывать фильтр <button class="dropdown-filter__btn dropdown-filter__btn--all" type="button">Все фильтры</button>
+
+
+
+скролить вниз и Выбирать в <h3 class="filters-desktop__item-title">Страна производства</h3> Кыргызстан, Россия или несколько которая будет в секретах через запятую.
+
+Нажимать показать <button class="filters-desktop__btn-main btn-main" data-link="disabled{:settings.showGoodsCount &amp;&amp; totalGoods==0}{on 'mousedown' applyFiltres}" type="button" data-jsv="#39906^/39906^"> Показать </button>
+
+Затем снова заходить в фильтры и скролить в самый низ к списку продавцов #YjdkZmMwY2YtOThlZS0xNWU4LTc4NDUtN2I0MDllMThlZmJm > div.filters-desktop__list.j-filters-list > div.filters-desktop__item.j-filter-container.filters-desktop__item--type-1.filters-desktop__item--fsupplier.open.show > div.filter > ul
+
+Затем скролить этот список до самого конца, вытягивать весь список продавцов и сохраянть его в базу данных в столбец wb_name. 
+
+Затем по этому списку вбивать в input <div class="filter__input-search input-search input-search--gray" data-link="class{merge: searchText toggle='searching'}class{merge: !showSearch toggle='hide'}"> <label><input class="j-search-filter" placeholder="Найти в списке" data-link="{:searchText:}{on 'input' applySearch}" data-jsv="#39824^/39824^"></label> <button class="input-search__icon clear-search hide" type="button" aria-label="Очистить" data-link="class{merge: !searchText toggle='hide'}{on dropSearch}" data-jsv="#39826^/39826^"><span></span></button> </div>
+
+в <div class="filters-desktop__item-head j-filter-title"> <h3 class="filters-desktop__item-title">Продавец</h3> <button class="filters-desktop__btn-reset j-filters-reset" data-link="class{merge: (showReset &amp;&amp; renderType !== 7) toggle='show'}" type="button"> Сбросить </button> </div>
+
+по очереди каждого продавца, очистить API Запросы ( я использовал обычно Perfomance API, но если лучше метод, то можешь использовать его) затем кликать на продавца, после клика брать из полезной нагрузки нового API запроса fsupplier (например: 84942) И сохранять в ту же базу к тому же продавцу в столбец wb_id.
+
+И так с каждым продавцом. 
+
+
+Затем когда мы нашли id первого продавца нужно параллельно начинать заходи по ссылке https://www.wildberries.ru/seller/{wb_id} подставлять wb_id по очереди и на этой странице вытягивать количество проданных товаров <p class="seller-details__parameter-value seller-details__parameter-value--delivered">29 782</p>
+
+и то сколько времени он на Wildberries <p class="seller-details__parameter-value seller-details__parameter-value--time">4 года 8 мес</p>, переводить это в месяцы, например 4 года и 8 мес - это 56 месяцев 
+
+
+и делить кол-во проданных товаров на месяцы. Если цифра получается больше 500 (что тоже должно указываться в секретах), то продолжаем работу. Нажимаем на <span class="seller-details__tip-info"></span> и берем оттуда ИНН из <div class="tooltip tooltip-supplier tooltipSupplier--HgTa3" style="left: 276.733px; top: 239.067px; display: inline-block; position: absolute; z-index: 11111;"><div class="tooltip__content"><p>1000 НН ООО</p><p>610004, Россия , Кировская обл, г. Киров, Ленина 2, помещение 1038</p><p>ОГРН: 1084345003478</p><p>ИНН: 4345222361</p><p>КПП: 770501001</p><p>Номер регистрации: 4345222361</p></div></div>  и сохраняем в базу. Если меньше 500, то этого продавца удаляем с базы и идём работать со следующим продавцом.
+
+
+
+
