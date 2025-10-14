@@ -79,6 +79,18 @@ export default function Dashboard() {
         queryClient.invalidateQueries({ queryKey: ["/api/session", currentSessionId] });
       } else if (data.type === "seller_update") {
         queryClient.invalidateQueries({ queryKey: ["/api/sellers", currentSessionId] });
+      } else if (data.type === "completion" && data.sessionId === currentSessionId) {
+        // Show completion notification with summary
+        const { summary } = data;
+        const totalSellers = summary?.totalSellers ?? 0;
+        const processedSellers = summary?.processedSellers ?? 0;
+        const qualifiedSellers = summary?.qualifiedSellers ?? 0;
+        
+        toast({
+          title: "Скрапинг завершен!",
+          description: `Найдено: ${totalSellers} продавцов | Обработано: ${processedSellers} | Квалифицировано: ${qualifiedSellers}`,
+          duration: 10000,
+        });
       }
     };
 

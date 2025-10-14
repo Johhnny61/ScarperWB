@@ -129,7 +129,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
             status: "completed",
             completedAt: new Date(),
           });
+          
+          // Fetch updated session to get accurate summary
+          const finalSession = await storage.getSession(session.id);
+          
           broadcast({ type: 'session_update', sessionId: session.id });
+          
+          // Send completion notification with summary
+          if (finalSession) {
+            broadcast({ 
+              type: 'completion', 
+              sessionId: session.id,
+              summary: {
+                totalSellers: finalSession.totalSellers || 0,
+                processedSellers: finalSession.processedSellers || 0,
+                qualifiedSellers: finalSession.qualifiedSellers || 0,
+              }
+            });
+          }
 
         } catch (error: any) {
           await storage.updateSession(session.id, {
