@@ -1,0 +1,96 @@
+Да, Playwright работает в Replit, но требует небольшой предварительной настройки, чтобы установить все необходимые системные зависимости для браузеров.
+
+Стандартный Python-шаблон в Replit не содержит всё, что нужно для запуска Chromium, Firefox или WebKit.
+
+Как запустить Playwright в Replit (инструкция)
+Чтобы все заработало, нужно настроить окружение с помощью файла replit.nix.
+
+Шаг 1: Создание и настройка проекта
+Создайте новый проект в Replit, используя официальный шаблон "Python".
+
+Слева в файловом дереве найдите раздел Config files и откройте файл replit.nix. Если его нет, создайте его.
+
+Замените всё содержимое файла replit.nix на следующий код. Этот код говорит Replit'у установить нужные системные пакеты:
+
+Nix
+
+{ pkgs }: {
+  deps = [
+    pkgs.python311Full
+    # Системные зависимости для Playwright/Chromium
+    pkgs.chromium
+    pkgs.ffmpeg
+    pkgs.harfbuzz
+    pkgs.icu
+    pkgs.glib
+    pkgs.freetype
+    pkgs.fontconfig
+    pkgs.dbus
+    pkgs.nss
+    pkgs.xorg.libx11
+    pkgs.xorg.libxcomposite
+    pkgs.xorg.libxcursor
+    pkgs.xorg.libxdamage
+    pkgs.xorg.libxext
+    pkgs.xorg.libxfixes
+    pkgs.xorg.libxi
+    pkgs.xorg.libxrandr
+    pkgs.xorg.libxrender
+    pkgs.xorg.libxss
+    pkgs.xorg.libxtst
+    pkgs.cups
+    pkgs.alsa-lib
+    pkgs.at-spi2-atk
+    pkgs.gtk3
+    pkgs.gdk-pixbuf
+    pkgs.cairo
+    pkgs.pango
+  ];
+}
+Шаг 2: Установка Playwright и браузеров
+Перейдите во вкладку Shell (консоль).
+
+Установите Python-библиотеку Playwright:
+
+Bash
+
+pip install playwright
+Теперь самое важное — скачайте сами браузеры, которыми будет управлять Playwright:
+
+Bash
+
+playwright install
+Вы увидите процесс загрузки Chromium, Firefox и WebKit. Это нужно сделать только один раз.
+
+Шаг 3: Написание и запуск кода
+Теперь вы можете написать свой Python-код в файле main.py.
+
+Пример:
+Этот код запустит браузер в фоновом режиме (headless), перейдет на сайт и сделает скриншот страницы.
+
+Python
+
+from playwright.sync_api import sync_playwright
+import time
+
+def run():
+    with sync_playwright() as p:
+        # Запускаем браузер. В Replit лучше всегда использовать headless=True
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page()
+
+        print("✅ Перехожу на сайт...")
+        page.goto('https://playwright.dev/python/')
+
+        print(f"✅ Название страницы: {page.title()}")
+
+        print("📸 Делаю скриншот...")
+        page.screenshot(path='screenshot.png')
+        print("✅ Скриншот сохранен в файл screenshot.png")
+
+        browser.close()
+
+# Запуск функции
+run()
+
+Нажмите зеленую кнопку "Run". После выполнения в дереве файлов слева появится файл screenshot.png.
