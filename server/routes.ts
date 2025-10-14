@@ -1,15 +1,219 @@
+// Reference: javascript_websocket blueprint for WebSocket setup
 import type { Express } from "express";
 import { createServer, type Server } from "http";
+import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
+import { WildberriesScraper } from "./scraper";
+import { insertScrapingConfigSchema } from "@shared/schema";
+
+// Store active scraper instance
+let activeScraper: WildberriesScraper | null = null;
+let activeSessionId: string | null = null;
+
+// WebSocket clients
+const wsClients = new Set<WebSocket>();
 
 export async function registerRoutes(app: Express): Promise<Server> {
-  // put application routes here
-  // prefix all routes with /api
-
-  // use storage to perform CRUD operations on the storage interface
-  // e.g. storage.insertUser(user) or storage.getUserByUsername(username)
-
   const httpServer = createServer(app);
+
+  // WebSocket server setup - on distinct path to avoid conflict with Vite HMR
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+
+  wss.on('connection', (ws: WebSocket) => {
+    console.log('WebSocket client connected');
+    wsClients.add(ws);
+
+    ws.on('message', (message: string) => {
+      try {
+        const data = JSON.parse(message.toString());
+        if (data.type === 'subscribe') {
+          // Client subscribed to session updates
+          console.log(`Client subscribed to session: ${data.sessionId}`);
+        }
+      } catch (e) {
+        console.error('WebSocket message error:', e);
+      }
+    });
+
+    ws.on('close', () => {
+      console.log('WebSocket client disconnected');
+      wsClients.delete(ws);
+    });
+  });
+
+  // Broadcast to all connected WebSocket clients
+  function broadcast(data: any) {
+    const message = JSON.stringify(data);
+    wsClients.forEach(client => {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(message);
+      }
+    });
+  }
+
+  // GET /api/config - Get latest configuration
+  app.get("/api/config", async (req, res) => {
+    try {
+      const config = await storage.getLatestConfig();
+      if (config) {
+        res.json(config);
+      } else {
+        res.status(404).json({ message: "No configuration found" });
+      }
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/config - Save configuration
+  app.post("/api/config", async (req, res) => {
+    try {
+      const validated = insertScrapingConfigSchema.parse(req.body);
+      const config = await storage.createOrUpdateConfig(validated);
+      res.json(config);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  // POST /api/scraping/start - Start scraping
+  app.post("/api/scraping/start", async (req, res) => {
+    try {
+      if (activeScraper) {
+        return res.status(400).json({ message: "Scraping already in progress" });
+      }
+
+      const config = await storage.getLatestConfig();
+      if (!config) {
+        return res.status(400).json({ message: "No configuration found. Please save configuration first." });
+      }
+
+      // Create new session
+      const session = await storage.createSession({
+        status: "running",
+        configId: config.id,
+        startedAt: new Date(),
+      });
+
+      activeSessionId = session.id;
+      activeScraper = new WildberriesScraper();
+
+      // Start scraping in background
+      (async () => {
+        try {
+          await activeScraper!.start({
+            sessionId: session.id,
+            config,
+            onLog: async (level, message) => {
+              const log = await storage.createLog({
+                sessionId: session.id,
+                level,
+                message,
+                timestamp: new Date(),
+              });
+              broadcast({ type: 'log', data: log });
+            },
+            onProgress: async (data) => {
+              await storage.updateSession(session.id, {
+                totalSellers: data.totalSellers,
+                processedSellers: data.processedSellers,
+                qualifiedSellers: data.qualifiedSellers,
+              });
+              broadcast({ type: 'session_update', sessionId: session.id });
+              broadcast({ type: 'seller_update', sessionId: session.id });
+            },
+          });
+
+          // Mark as completed
+          await storage.updateSession(session.id, {
+            status: "completed",
+            completedAt: new Date(),
+          });
+          broadcast({ type: 'session_update', sessionId: session.id });
+
+        } catch (error: any) {
+          await storage.updateSession(session.id, {
+            status: "error",
+            errorMessage: error.message,
+            completedAt: new Date(),
+          });
+          await storage.createLog({
+            sessionId: session.id,
+            level: "error",
+            message: `Scraping failed: ${error.message}`,
+            timestamp: new Date(),
+          });
+          broadcast({ type: 'session_update', sessionId: session.id });
+        } finally {
+          activeScraper = null;
+          activeSessionId = null;
+        }
+      })();
+
+      res.json({ sessionId: session.id });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // POST /api/scraping/stop - Stop scraping
+  app.post("/api/scraping/stop", async (req, res) => {
+    try {
+      if (!activeScraper || !activeSessionId) {
+        return res.status(400).json({ message: "No active scraping session" });
+      }
+
+      await activeScraper.stop();
+      await storage.updateSession(activeSessionId, {
+        status: "error",
+        errorMessage: "Stopped by user",
+        completedAt: new Date(),
+      });
+
+      broadcast({ type: 'session_update', sessionId: activeSessionId });
+
+      activeScraper = null;
+      activeSessionId = null;
+
+      res.json({ message: "Scraping stopped" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/session/:id - Get session data
+  app.get("/api/session/:id", async (req, res) => {
+    try {
+      const session = await storage.getSession(req.params.id);
+      if (session) {
+        res.json(session);
+      } else {
+        res.status(404).json({ message: "Session not found" });
+      }
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/sellers/:sessionId - Get sellers by session
+  app.get("/api/sellers/:sessionId", async (req, res) => {
+    try {
+      const sellers = await storage.getSellersBySession(req.params.sessionId);
+      res.json(sellers);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/logs/:sessionId - Get logs by session
+  app.get("/api/logs/:sessionId", async (req, res) => {
+    try {
+      const logs = await storage.getLogsBySession(req.params.sessionId);
+      res.json(logs);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
 
   return httpServer;
 }
