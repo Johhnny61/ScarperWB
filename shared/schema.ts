@@ -20,7 +20,8 @@ export const scrapingConfigs = pgTable("scraping_configs", {
 export const sellers = pgTable("sellers", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   wbName: text("wb_name").notNull(),
-  wbId: text("wb_id").notNull(), // Removed unique constraint - can have same seller in different sessions
+  wbId: text("wb_id").notNull(), // Unique per session
+  wbLink: text("wb_link").notNull(), // https://www.wildberries.ru/seller/{wbId}
   inn: text("inn"),
   totalSales: integer("total_sales"),
   monthsOnPlatform: integer("months_on_platform"),

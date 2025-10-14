@@ -43,10 +43,10 @@ export class WildberriesScraper {
       console.log(`📊 Мин. продаж/месяц: ${config.minSalesPerMonth}`);
       console.log('=====================================\n');
 
-      onLog("info", "Запуск браузера...");
+      onLog("info", "Запуск браузера Chromium...");
       console.log('🌐 Запуск Chromium браузера...');
       this.browser = await chromium.launch({ 
-        headless: false,
+        headless: true,
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
       });
       console.log('✅ Браузер запущен успешно');
@@ -195,6 +195,19 @@ export class WildberriesScraper {
             continue;
           }
           console.log(`✅ WB ID получен: ${wbId}`);
+          onLog("info", `Получен WB ID: ${wbId}`);
+
+          // Check for duplicate
+          console.log('🔍 Проверка дубликатов...');
+          const isDuplicate = await storage.sellerExistsInSession(sessionId, wbId);
+          if (isDuplicate) {
+            console.log(`⚠️  Продавец с WB ID ${wbId} уже существует в этой сессии - пропускаем`);
+            onLog("warning", `Дубликат: ${sellerName} (WB ID: ${wbId}) - пропуск`);
+            processedCount++;
+            onProgress({ totalSellers: sellerNames.length, processedSellers: processedCount, qualifiedSellers: qualifiedCount });
+            continue;
+          }
+          console.log('✅ Дубликат не найден, продолжаем...');
 
           // Navigate to seller page
           console.log(`🔗 Переход на страницу продавца: https://www.wildberries.ru/seller/${wbId}`);
@@ -219,7 +232,7 @@ export class WildberriesScraper {
           }
 
           const salesPerMonth = Math.round(totalSales / monthsOnPlatform);
-          onLog("info", `${sellerName}: ${salesPerMonth} продаж/месяц`);
+          onLog("info", `${sellerName}: ${salesPerMonth} продаж/месяц (порог: ${config.minSalesPerMonth})`);
           console.log(`  💰 Продаж/месяц: ${salesPerMonth}`);
           console.log(`  🎯 Порог: ${config.minSalesPerMonth}`);
 
@@ -231,6 +244,7 @@ export class WildberriesScraper {
           let inn = null;
           if (meetsThreshold) {
             console.log('🔍 Извлечение ИНН...');
+            onLog("info", `Извлечение ИНН для ${sellerName}...`);
             inn = await this.extractINN(page);
             if (inn) {
               qualifiedCount++;
@@ -238,16 +252,21 @@ export class WildberriesScraper {
               console.log(`  ✅ ИНН найден: ${inn}`);
               console.log(`  🎉 КВАЛИФИЦИРОВАН! (${qualifiedCount} всего)`);
             } else {
+              onLog("warning", `ИНН не найден для ${sellerName}`);
               console.log(`  ⚠️  ИНН не найден`);
             }
+          } else {
+            onLog("info", `${sellerName} не прошел порог (${salesPerMonth} < ${config.minSalesPerMonth})`);
           }
 
           // Save seller to database
           console.log('💾 Сохранение в базу данных...');
+          const wbLink = `https://www.wildberries.ru/seller/${wbId}`;
           await storage.createSeller({
             sessionId,
             wbName: sellerName,
             wbId,
+            wbLink,
             inn,
             totalSales,
             monthsOnPlatform,
@@ -338,10 +357,12 @@ export class WildberriesScraper {
       }
 
       // Save seller to database
+      const wbLink = `https://www.wildberries.ru/seller/${seller.wbId}`;
       await storage.createSeller({
         sessionId,
         wbName: seller.name,
         wbId: seller.wbId,
+        wbLink,
         inn: meetsThreshold ? seller.inn : null,
         totalSales: seller.totalSales,
         monthsOnPlatform: seller.monthsOnPlatform,
