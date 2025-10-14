@@ -38,7 +38,7 @@ export class WildberriesScraper {
     try {
       onLog("info", "Запуск браузера...");
       this.browser = await chromium.launch({ 
-        headless: true,
+        headless: false,
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
       });
       const context = await this.browser.newContext();
