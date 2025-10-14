@@ -1,454 +1,412 @@
-import { chromium, Browser, Page } from "playwright";
-import { storage } from "./storage";
-import type { ScrapingConfig } from "@shared/schema";
+import { chromium, Browser, Page, Locator } from "playwright";
+import { storage } from "./storage"; // Предполагается, что у вас есть этот модуль
+import type { ScrapingConfig } from "@shared/schema"; // И этот тип
 
+// Интерфейс для опций скрапера
 interface ScraperOptions {
   sessionId: string;
   config: ScrapingConfig;
-  onLog: (level: string, message: string) => void;
+  onLog: (level: "info" | "success" | "warning" | "error", message: string) => void;
   onProgress: (data: { totalSellers: number; processedSellers: number; qualifiedSellers: number }) => void;
 }
 
-// Demo mode disabled - Playwright is now working!
-const DEMO_MODE = false;
+// Интерфейс для данных о продавце
+interface SellerData {
+  wbName: string;
+  wbId: string;
+  inn: string | null;
+  firmName: string | null;
+  firmAddress: string | null;
+  totalSales: number | null;
+  monthsOnPlatform: number | null;
+  salesPerMonth: number | null;
+  meetsThreshold: boolean;
+}
 
-// Demo sellers data
-const DEMO_SELLERS = [
-  { name: "ООО Текстиль Плюс", wbId: "12345", inn: "7701234567", totalSales: 15000, monthsOnPlatform: 24 },
-  { name: "ИП Модный Стиль", wbId: "23456", inn: "7702345678", totalSales: 8000, monthsOnPlatform: 12 },
-  { name: "ООО Фэшн Групп", wbId: "34567", inn: "7703456789", totalSales: 25000, monthsOnPlatform: 36 },
-  { name: "ООО Одежда Опт", wbId: "45678", inn: "7704567890", totalSales: 6000, monthsOnPlatform: 18 },
-  { name: "ИП Трендовая Одежда", wbId: "56789", inn: "7705678901", totalSales: 12000, monthsOnPlatform: 15 },
-  { name: "ООО Стиль Мастер", wbId: "67890", inn: "7706789012", totalSales: 20000, monthsOnPlatform: 30 },
-  { name: "ИП Мода России", wbId: "78901", inn: "7707890123", totalSales: 4500, monthsOnPlatform: 10 },
-  { name: "ООО Премиум Текстиль", wbId: "89012", inn: "7708901234", totalSales: 30000, monthsOnPlatform: 48 },
-];
+const HEADLESS_MODE = false;
 
 export class WildberriesScraper {
   private browser: Browser | null = null;
+  private page: Page | null = null;
   private shouldStop = false;
 
   async start(options: ScraperOptions) {
-    const { sessionId, config, onLog, onProgress } = options;
-
-    if (DEMO_MODE) {
-      return this.runDemoScraping(options);
-    }
+    const { config, onLog } = options;
+    this.log(onLog, "info", "🚀 ========== СТАРТ СКРАПИНГА ==========");
+    this.log(onLog, "info", `🔗 URL: ${config.searchUrl}`);
+    this.log(onLog, "info", `🌍 Страны: ${config.countries}`);
+    this.log(onLog, "info", `📊 Мин. продаж/месяц: ${config.minSalesPerMonth}`);
 
     try {
-      console.log('\n🚀 ========== СТАРТ СКРАПИНГА ==========');
-      console.log(`📋 Session ID: ${sessionId}`);
-      console.log(`🔗 URL: ${config.searchUrl}`);
-      console.log(`🌍 Страны: ${config.countries}`);
-      console.log(`📊 Мин. продаж/месяц: ${config.minSalesPerMonth}`);
-      console.log('=====================================\n');
+      await this.initializeBrowser(onLog);
+      if (!this.page || !this.browser) throw new Error("Браузер не был инициализирован.");
 
-      onLog("info", "Запуск браузера...");
-      console.log('🌐 Запуск Chromium браузера...');
-      this.browser = await chromium.launch({ 
-        headless: false,
-        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
-      });
-      console.log('✅ Браузер запущен успешно');
+      await this.applyFilters(this.page, config, onLog);
       
-      const context = await this.browser.newContext();
-      console.log('✅ Контекст браузера создан');
-      
-      const page = await context.newPage();
-      console.log('✅ Новая страница открыта');
-
-      onLog("info", `Переход на страницу: ${config.searchUrl}`);
-      console.log(`\n🔗 Переход на страницу поиска Wildberries...`);
-      await page.goto(config.searchUrl, { waitUntil: "networkidle" });
-      console.log('✅ Страница загружена');
-
-      // Wait for page to load
-      console.log('⏳ Ожидание загрузки элементов (2 сек)...');
-      await page.waitForTimeout(2000);
-      console.log('✅ Страница готова к работе');
-
-      onLog("info", "Открытие фильтров...");
-      console.log('\n📋 Открытие панели фильтров...');
-      // Click "Все фильтры" button
-      const filterButton = page.locator('button.dropdown-filter__btn--all').first();
-      if (await filterButton.isVisible()) {
-        console.log('🖱️  Клик по кнопке "Все фильтры"');
-        await filterButton.click();
-        await page.waitForTimeout(1000);
-        console.log('✅ Панель фильтров открыта');
-      } else {
-        console.log('⚠️  Кнопка "Все фильтры" не найдена');
+      const sellerNames = await this.getSellerNames(this.page, onLog);
+      if (sellerNames.length === 0) {
+        this.log(onLog, "warning", "Продавцы не найдены после применения фильтров.");
+        return;
       }
 
-      // Apply country filters
-      onLog("info", `Применение фильтров по странам: ${config.countries}`);
-      const countries = config.countries.split(',').map(c => c.trim());
-      console.log(`\n🌍 Применение фильтров по странам (${countries.length} стран):`);
-      
-      for (const country of countries) {
-        try {
-          console.log(`  🔍 Поиск страны: "${country}"...`);
-          const countryCheckbox = page.locator(`text="${country}"`).first();
-          if (await countryCheckbox.isVisible({ timeout: 3000 })) {
-            console.log(`  ✅ Страна найдена, выбираем...`);
-            await countryCheckbox.click();
-            await page.waitForTimeout(500);
-            console.log(`  ✅ "${country}" выбрана`);
-          } else {
-            console.log(`  ⚠️  Страна "${country}" не найдена`);
-          }
-        } catch (e) {
-          onLog("warning", `Страна "${country}" не найдена в фильтрах`);
-          console.log(`  ❌ Ошибка при выборе "${country}": ${e}`);
-        }
-      }
+      await this.processSellers(sellerNames, options);
 
-      // Click "Показать" button
-      onLog("info", "Применение фильтров...");
-      console.log('\n🎯 Применение выбранных фильтров...');
-      const showButton = page.locator('button.filters-desktop__btn-main').first();
-      if (await showButton.isVisible()) {
-        console.log('🖱️  Клик по кнопке "Показать"');
-        await showButton.click();
-        await page.waitForTimeout(3000);
-        console.log('✅ Фильтры применены, страница обновляется...');
-      } else {
-        console.log('⚠️  Кнопка "Показать" не найдена');
-      }
-
-      // Re-open filters to get sellers list
-      onLog("info", "Получение списка продавцов...");
-      console.log('\n👥 Получение списка продавцов...');
-      if (await filterButton.isVisible()) {
-        console.log('🖱️  Повторное открытие фильтров...');
-        await filterButton.click();
-        await page.waitForTimeout(1000);
-        console.log('✅ Фильтры открыты');
-      }
-
-      // Scroll to seller filter section
-      console.log('🔍 Поиск секции "Продавец"...');
-      const sellerSection = page.locator('h3:has-text("Продавец")').first();
-      if (await sellerSection.isVisible()) {
-        console.log('📜 Прокрутка к секции продавцов...');
-        await sellerSection.scrollIntoViewIfNeeded();
-        await page.waitForTimeout(500);
-        console.log('✅ Секция видна');
-      }
-
-      // Expand seller section
-      console.log('📂 Раскрытие списка продавцов...');
-      const expandButton = page.locator('button.filter-item__collapse').filter({ has: page.locator('h3:has-text("Продавец")') });
-      if (await expandButton.isVisible()) {
-        console.log('🖱️  Клик для раскрытия списка...');
-        await expandButton.click();
-        await page.waitForTimeout(500);
-        console.log('✅ Список раскрыт');
-      }
-
-      // Get all seller names from checkboxes
-      console.log('📋 Извлечение имен продавцов...');
-      const sellerCheckboxes = page.locator('label.checkbox-with-text__content span');
-      const sellerNames: string[] = [];
-      const count = await sellerCheckboxes.count();
-      console.log(`📊 Найдено элементов: ${count}, обрабатываем до 50...`);
-      
-      for (let i = 0; i < Math.min(count, 50); i++) {
-        const name = await sellerCheckboxes.nth(i).textContent();
-        if (name) {
-          sellerNames.push(name.trim());
-          console.log(`  ${i + 1}. ${name.trim()}`);
-        }
-      }
-
-      onLog("success", `Найдено продавцов: ${sellerNames.length}`);
-      console.log(`\n✅ Всего продавцов для обработки: ${sellerNames.length}`);
-      console.log('=====================================\n');
-      onProgress({ totalSellers: sellerNames.length, processedSellers: 0, qualifiedSellers: 0 });
-
-      // Process each seller
-      let processedCount = 0;
-      let qualifiedCount = 0;
-
-      for (const sellerName of sellerNames) {
-        if (this.shouldStop) {
-          onLog("warning", "Скрапинг остановлен пользователем");
-          console.log('\n⛔ ОСТАНОВКА: Скрапинг остановлен пользователем');
-          break;
-        }
-
-        try {
-          console.log(`\n${'='.repeat(60)}`);
-          console.log(`🔄 Продавец ${processedCount + 1}/${sellerNames.length}: ${sellerName}`);
-          console.log('='.repeat(60));
-          
-          onLog("info", `Обработка продавца: ${sellerName}`);
-          
-          // Get wb_id from API
-          console.log('🔍 Получение WB ID через API...');
-          const wbId = await this.getSellerWbId(page, sellerName);
-          if (!wbId) {
-            onLog("warning", `WB ID не найден для: ${sellerName}`);
-            console.log(`❌ WB ID не найден для "${sellerName}" - пропускаем`);
-            processedCount++;
-            onProgress({ totalSellers: sellerNames.length, processedSellers: processedCount, qualifiedSellers: qualifiedCount });
-            continue;
-          }
-          console.log(`✅ WB ID получен: ${wbId}`);
-
-          // Navigate to seller page
-          console.log(`🔗 Переход на страницу продавца: https://www.wildberries.ru/seller/${wbId}`);
-          await page.goto(`https://www.wildberries.ru/seller/${wbId}`, { waitUntil: "domcontentloaded" });
-          await page.waitForTimeout(2000);
-          console.log('✅ Страница продавца загружена');
-
-          // Extract seller statistics
-          console.log('📊 Извлечение статистики...');
-          const totalSales = await this.extractTotalSales(page);
-          console.log(`  📈 Всего продаж: ${totalSales || 'не найдено'}`);
-          
-          const monthsOnPlatform = await this.extractMonthsOnPlatform(page);
-          console.log(`  📅 Месяцев на платформе: ${monthsOnPlatform || 'не найдено'}`);
-
-          if (!totalSales || !monthsOnPlatform) {
-            onLog("warning", `Статистика не найдена для: ${sellerName}`);
-            console.log(`⚠️  Недостаточно данных для "${sellerName}" - пропускаем`);
-            processedCount++;
-            onProgress({ totalSellers: sellerNames.length, processedSellers: processedCount, qualifiedSellers: qualifiedCount });
-            continue;
-          }
-
-          const salesPerMonth = Math.round(totalSales / monthsOnPlatform);
-          onLog("info", `${sellerName}: ${salesPerMonth} продаж/месяц`);
-          console.log(`  💰 Продаж/месяц: ${salesPerMonth}`);
-          console.log(`  🎯 Порог: ${config.minSalesPerMonth}`);
-
-          // Check if meets threshold
-          const meetsThreshold = salesPerMonth >= config.minSalesPerMonth;
-          console.log(`  ${meetsThreshold ? '✅ Проходит порог' : '❌ НЕ проходит порог'}`);
-
-          // Extract INN if qualified
-          let inn = null;
-          if (meetsThreshold) {
-            console.log('🔍 Извлечение ИНН...');
-            inn = await this.extractINN(page);
-            if (inn) {
-              qualifiedCount++;
-              onLog("success", `✓ ${sellerName} квалифицирован (ИНН: ${inn})`);
-              console.log(`  ✅ ИНН найден: ${inn}`);
-              console.log(`  🎉 КВАЛИФИЦИРОВАН! (${qualifiedCount} всего)`);
-            } else {
-              console.log(`  ⚠️  ИНН не найден`);
-            }
-          }
-
-          // Save seller to database
-          console.log('💾 Сохранение в базу данных...');
-          await storage.createSeller({
-            sessionId,
-            wbName: sellerName,
-            wbId,
-            inn,
-            totalSales,
-            monthsOnPlatform,
-            salesPerMonth,
-            meetsThreshold,
-          });
-          console.log('✅ Данные сохранены');
-
-          processedCount++;
-          onProgress({ totalSellers: sellerNames.length, processedSellers: processedCount, qualifiedSellers: qualifiedCount });
-
-          // Small delay between requests
-          console.log('⏳ Пауза 1 сек перед следующим продавцом...');
-          await page.waitForTimeout(1000);
-
-        } catch (error) {
-          onLog("error", `Ошибка при обработке ${sellerName}: ${error}`);
-          console.log(`\n❌ ОШИБКА при обработке "${sellerName}":`);
-          console.log(`   ${error}`);
-          processedCount++;
-          onProgress({ totalSellers: sellerNames.length, processedSellers: processedCount, qualifiedSellers: qualifiedCount });
-        }
-      }
-
-      console.log(`\n${'='.repeat(60)}`);
-      onLog("success", `Скрапинг завершен. Обработано: ${processedCount}, Квалифицировано: ${qualifiedCount}`);
-      console.log('✅ ========== СКРАПИНГ ЗАВЕРШЕН ==========');
-      console.log(`📊 Обработано продавцов: ${processedCount}`);
-      console.log(`✅ Квалифицировано: ${qualifiedCount}`);
-      console.log(`❌ Не прошли: ${processedCount - qualifiedCount}`);
-      console.log('=' .repeat(60));
-      
     } catch (error: any) {
-      onLog("error", `Критическая ошибка: ${error.message || error}`);
-      console.log('\n❌ ========== КРИТИЧЕСКАЯ ОШИБКА ==========');
-      console.log(`💥 ${error.message || error}`);
-      console.log(`📍 Stack: ${error.stack}`);
-      console.log('=' .repeat(60));
+      this.log(onLog, "error", `❌ Критическая ошибка: ${error.message}`);
       throw error;
     } finally {
-      console.log('\n🔄 Закрытие браузера...');
-      if (this.browser) {
-        await this.browser.close();
-        this.browser = null;
-        console.log('✅ Браузер закрыт');
-      }
-      console.log('👋 Завершение работы скрапера\n');
+      await this.closeBrowser(onLog);
+      this.log(onLog, "info", "👋 ========== СКРАПИНГ ЗАВЕРШЕН ==========");
     }
-  }
-
-  // Demo scraping function
-  private async runDemoScraping(options: ScraperOptions) {
-    const { sessionId, config, onLog, onProgress } = options;
-
-    onLog("info", "🎭 DEMO РЕЖИМ: Симуляция скрапинга...");
-    await this.delay(500);
-
-    onLog("info", `Переход на страницу: ${config.searchUrl}`);
-    await this.delay(1000);
-
-    onLog("info", `Применение фильтров по странам: ${config.countries}`);
-    await this.delay(1500);
-
-    const totalSellers = DEMO_SELLERS.length;
-    onLog("success", `Найдено продавцов: ${totalSellers}`);
-    onProgress({ totalSellers, processedSellers: 0, qualifiedSellers: 0 });
-
-    let processedCount = 0;
-    let qualifiedCount = 0;
-
-    for (const seller of DEMO_SELLERS) {
-      if (this.shouldStop) {
-        onLog("warning", "Скрапинг остановлен пользователем");
-        break;
-      }
-
-      await this.delay(800);
-      onLog("info", `Обработка продавца: ${seller.name}`);
-      
-      const salesPerMonth = Math.round(seller.totalSales / seller.monthsOnPlatform);
-      const meetsThreshold = salesPerMonth >= config.minSalesPerMonth;
-
-      onLog("info", `${seller.name}: ${salesPerMonth} продаж/месяц`);
-
-      if (meetsThreshold) {
-        qualifiedCount++;
-        onLog("success", `✓ ${seller.name} квалифицирован (ИНН: ${seller.inn})`);
-      }
-
-      // Save seller to database
-      await storage.createSeller({
-        sessionId,
-        wbName: seller.name,
-        wbId: seller.wbId,
-        inn: meetsThreshold ? seller.inn : null,
-        totalSales: seller.totalSales,
-        monthsOnPlatform: seller.monthsOnPlatform,
-        salesPerMonth,
-        meetsThreshold,
-      });
-
-      processedCount++;
-      onProgress({ totalSellers, processedSellers: processedCount, qualifiedSellers: qualifiedCount });
-    }
-
-    await this.delay(500);
-    onLog("success", `🎉 DEMO: Скрапинг завершен. Обработано: ${processedCount}, Квалифицировано: ${qualifiedCount}`);
-  }
-
-  private async getSellerWbId(page: Page, sellerName: string): Promise<string | null> {
-    try {
-      // Listen for API response with seller data
-      const responsePromise = page.waitForResponse(
-        response => response.url().includes('/search/catalog') && response.status() === 200,
-        { timeout: 10000 }
-      );
-
-      // Search for seller
-      const searchInput = page.locator('input[type="text"]').first();
-      await searchInput.fill(sellerName);
-      await page.waitForTimeout(1000);
-
-      const response = await responsePromise;
-      const data = await response.json();
-
-      // Extract wb_id from response
-      if (data?.products && data.products.length > 0) {
-        const product = data.products[0];
-        return product.supplierId || product.supplier_id || null;
-      }
-
-      return null;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  private async extractTotalSales(page: Page): Promise<number | null> {
-    try {
-      // Look for total sales element
-      const salesElement = page.locator('[data-link="text{:product^productСтатистика}"]').first();
-      const salesText = await salesElement.textContent({ timeout: 5000 });
-      
-      if (salesText) {
-        const match = salesText.match(/(\d+(?:\s*\d+)*)/);
-        if (match) {
-          return parseInt(match[1].replace(/\s/g, ''));
-        }
-      }
-      
-      return null;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  private async extractMonthsOnPlatform(page: Page): Promise<number | null> {
-    try {
-      // Look for "На WB с" element
-      const dateElement = page.locator('text=/На WB с/').first();
-      const dateText = await dateElement.textContent({ timeout: 5000 });
-      
-      if (dateText) {
-        const match = dateText.match(/(\d{4})/);
-        if (match) {
-          const year = parseInt(match[1]);
-          const currentYear = new Date().getFullYear();
-          const months = (currentYear - year) * 12;
-          return Math.max(1, months);
-        }
-      }
-      
-      return null;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  private async extractINN(page: Page): Promise<string | null> {
-    try {
-      // Look for INN in seller information
-      const innElement = page.locator('text=/ИНН/').first();
-      if (await innElement.isVisible({ timeout: 3000 })) {
-        const innText = await innElement.textContent();
-        const match = innText?.match(/(\d{10,12})/);
-        if (match) {
-          return match[1];
-        }
-      }
-      
-      return null;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  private delay(ms: number): Promise<void> {
-    return new Promise(resolve => setTimeout(resolve, ms));
   }
 
   stop() {
     this.shouldStop = true;
+  }
+
+  private async initializeBrowser(onLog: ScraperOptions["onLog"]) {
+    this.log(onLog, "info", "🌐 Запуск браузера...");
+    this.browser = await chromium.launch({
+      headless: HEADLESS_MODE,
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+    });
+    this.page = await this.browser.newPage();
+    this.log(onLog, "success", "✅ Браузер и страница успешно созданы.");
+  }
+
+  private async applyFilters(page: Page, config: ScrapingConfig, onLog: ScraperOptions["onLog"]) {
+    this.log(onLog, "info", `🔗 Переход на страницу: ${config.searchUrl}`);
+    await page.goto(config.searchUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
+    
+    try {
+        this.log(onLog, "info", "🍪 Попытка принять cookies...");
+        const cookieButton = page.locator('button.cookies__btn', { hasText: 'Окей' });
+        await cookieButton.waitFor({ state: 'visible', timeout: 7000 }); 
+        await cookieButton.click();
+        this.log(onLog, "success", "✅ Cookies приняты.");
+    } catch (error) {
+        this.log(onLog, "warning", "⚠️  Баннер cookies не найден или уже принят.");
+    }
+
+    this.log(onLog, "info", "📋 Открытие панели фильтров...");
+    await page.locator('button.dropdown-filter__btn--all').first().click();
+    await page.waitForSelector('.filters-desktop', { state: 'visible' });
+
+    this.log(onLog, "info", "📜 Прокрутка к фильтру стран...");
+    try {
+        const countrySectionBlock = page.locator('div.filters-desktop__item:has-text("Страна производства")').first();
+        await countrySectionBlock.waitFor({ state: 'visible', timeout: 5000 });
+        await countrySectionBlock.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+        this.log(onLog, "success", "✅ Прокрутка к странам выполнена.");
+        await this.randomDelay(500, 800);
+    } catch (error) {
+        this.log(onLog, "error", "❌ Не удалось найти раздел 'Страна производства' для прокрутки.");
+        throw new Error("Критическая ошибка: не найден фильтр по странам.");
+    }
+    
+    this.log(onLog, "info", `🌍 Применение фильтров по странам: ${config.countries}`);
+    const countries = config.countries.split(',').map(c => c.trim());
+    for (const country of countries) {
+      try {
+        const countryCheckbox = page.locator('span.checkbox-with-text__text', { hasText: new RegExp(`^${country}$`, 'i') });
+        await countryCheckbox.click({ timeout: 5000 });
+        this.log(onLog, "info", `   - "${country}" выбрана.`);
+        await this.randomDelay();
+      } catch (e) {
+        this.log(onLog, "warning", `   - Страна "${country}" не найдена.`);
+      }
+    }
+
+    this.log(onLog, "info", "🎯 Применение фильтров...");
+    await page.locator('button.filters-desktop__btn-main').first().click();
+    await page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 60000 });
+    this.log(onLog, "success", "✅ Фильтры применены.");
+    this.log(onLog, "info", "⏳ Дополнительная задержка для прогрузки контента...");
+    await this.randomDelay(1500, 2000);
+  }
+  
+  private async getSellerNames(page: Page, onLog: ScraperOptions["onLog"]): Promise<string[]> {
+    this.log(onLog, "info", "👥 Получение списка продавцов...");
+    await page.locator('button.dropdown-filter__btn--all').first().click();
+    await page.waitForSelector('.filters-desktop', { state: 'visible' });
+
+    const sellerSection = page.locator('.filters-desktop__item--fsupplier');
+    await sellerSection.scrollIntoViewIfNeeded();
+
+    try {
+        this.log(onLog, "info", "   - Попытка нажать 'Показать все'...");
+        const showAllButton = sellerSection.locator('button.filter__show-all');
+        await showAllButton.waitFor({ state: 'visible', timeout: 3000 });
+        await showAllButton.click();
+        this.log(onLog, "success", "   - Кнопка 'Показать все' нажата.");
+        await this.randomDelay(1000, 1500);
+    } catch (e) {
+        this.log(onLog, "warning", "   - Кнопка 'Показать все' не найдена.");
+    }
+
+    this.log(onLog, "info", "   - Прокрутка списка продавцов...");
+    const sellerList = sellerSection.locator('ul.filter__list');
+    await this.scrollElement(sellerList);
+    this.log(onLog, "success", "   - Список продавцов прокручен.");
+
+    this.log(onLog, "info", "   - Извлечение всех имен продавцов...");
+    const sellerLocators = sellerList.locator('span.checkbox-with-text__text');
+    const sellerNames = await sellerLocators.evaluateAll((elements) =>
+      elements.map((el) => (el.textContent || "").trim()).filter(name => name.length > 2 && !/^\d/.test(name))
+    );
+    
+    this.log(onLog, "success", `✅ Найдено ${sellerNames.length} валидных продавцов для анализа.`);
+    return sellerNames;
+  }
+
+  private async processSellers(sellerNames: string[], options: ScraperOptions) {
+    const { sessionId, config, onLog, onProgress } = options;
+    const totalSellers = sellerNames.length;
+    let processedCount = 0;
+    let qualifiedCount = 0;
+    
+    onProgress({ totalSellers, processedSellers: 0, qualifiedSellers: 0 });
+
+    this.log(onLog, "info", "⚙️ Панель фильтров уже открыта, начинаем поиск ID...");
+    const sellerSection = this.page!.locator('.filters-desktop__item--fsupplier');
+    await sellerSection.scrollIntoViewIfNeeded();
+
+    this.log(onLog, "info", "🖥️ Открытие рабочего ОКНА для анализа продавцов...");
+    const workerPage = await this.browser!.newPage();
+
+    for (const sellerName of sellerNames) {
+      if (this.shouldStop) {
+        this.log(onLog, "warning", "⛔ Скрапинг остановлен пользователем.");
+        break;
+      }
+      
+      this.log(onLog, "info", `🔄 Обработка ${processedCount + 1}/${totalSellers}: ${sellerName}`);
+      let sellerData: Omit<SellerData, 'wbId'> & { wbId: string | null } = { 
+          wbName: sellerName, 
+          wbId: null, 
+          inn: null, 
+          firmName: null,
+          firmAddress: null,
+          totalSales: null, 
+          monthsOnPlatform: null, 
+          salesPerMonth: null, 
+          meetsThreshold: false 
+      };
+
+      try {
+        sellerData.wbId = await this.findSellerId(this.page!, sellerName, onLog);
+        
+        if (sellerData.wbId) {
+          await workerPage.goto(`https://www.wildberries.ru/seller/${sellerData.wbId}`, { waitUntil: "domcontentloaded" });
+
+          await this.randomDelay(1000, 1000);
+          sellerData.totalSales = await this.extractTotalSales(workerPage);
+
+          await this.randomDelay(1000, 1000);
+          sellerData.monthsOnPlatform = await this.extractMonthsOnPlatform(workerPage);
+
+          if (sellerData.totalSales && sellerData.monthsOnPlatform) {
+            sellerData.salesPerMonth = Math.round(sellerData.totalSales / sellerData.monthsOnPlatform);
+            sellerData.meetsThreshold = sellerData.salesPerMonth >= config.minSalesPerMonth;
+            this.log(onLog, "info", `${sellerName}: ${sellerData.salesPerMonth} продаж/мес. -> ${sellerData.meetsThreshold ? '✓' : '✗'}`);
+
+            if (sellerData.meetsThreshold) {
+              await this.randomDelay(1000, 1000);
+              const info = await this.extractSellerInfo(workerPage, onLog);
+              sellerData.inn = info.inn;
+              sellerData.firmName = info.firmName;
+              sellerData.firmAddress = info.firmAddress;
+
+              if (sellerData.inn) {
+                qualifiedCount++;
+                this.log(onLog, "success", `🎉 ${sellerName} квалифицирован (ИНН: ${sellerData.inn})`);
+              } else {
+                this.log(onLog, "warning", `ИНН не найден для ${sellerName}.`);
+              }
+            }
+          } else {
+            this.log(onLog, "warning", `Статистика не найдена для ${sellerName}.`);
+          }
+        } else {
+            this.log(onLog, "warning", `Не удалось найти ID для продавца ${sellerName}.`);
+        }
+      } catch (error: any) {
+        this.log(onLog, "error", `Ошибка при обработке ${sellerName}: ${error.message}`);
+      } finally {
+        if (sellerData.wbId) {
+            await storage.createSeller({ sessionId, ...sellerData, wbId: sellerData.wbId });
+        } else {
+            this.log(onLog, "warning", `Продавец "${sellerName}" не будет сохранен, так как его wbId не найден.`);
+        }
+        processedCount++;
+        onProgress({ totalSellers, processedSellers: processedCount, qualifiedSellers: qualifiedCount });
+      }
+    }
+
+    await workerPage.close();
+    this.log(onLog, "info", "✅ Рабочее окно закрыто.");
+    
+    this.log(onLog, "success", `📊 Результат: Обработано: ${processedCount}, Квалифицировано: ${qualifiedCount}`);
+  }
+
+  // --- Вспомогательные методы ---
+  
+  // ⭐️ ИЗМЕНЕНИЕ: Самый гибкий метод поиска ID, который ищет 'fsupplier' где угодно
+  private async findSellerId(page: Page, sellerName: string, onLog: ScraperOptions["onLog"]): Promise<string | null> {
+    const sellerSection = page.locator('.filters-desktop__item--fsupplier');
+    let wbId: string | null = null;
+    
+    try {
+      const searchInput = sellerSection.locator('input.j-search-filter');
+      await searchInput.fill(sellerName);
+      await this.randomDelay(800, 1200);
+
+      const responsePromise = page.waitForResponse(
+        async (response) => {
+            // 1. Проверяем URL запроса
+            if (response.url().includes('fsupplier=')) {
+                return true;
+            }
+            // 2. Проверяем тело (Payload) POST-запроса
+            if (response.request().method() === 'POST') {
+                try {
+                    const postData = await response.request().postData();
+                    if (postData && postData.includes('"fsupplier"')) {
+                        return true;
+                    }
+                } catch (e) { /* Игнорируем ошибки, если тело запроса не удалось прочитать */ }
+            }
+            return false;
+        },
+        { timeout: 15000 }
+      );
+
+      const sellerCheckbox = sellerSection.locator('span.checkbox-with-text__text', { hasText: new RegExp(`^${sellerName}$`, 'i') });
+      await sellerCheckbox.click();
+      
+      const response = await responsePromise;
+
+      // После получения ответа, определяем, где именно находится ID
+      if (response.url().includes('fsupplier=')) {
+          this.log(onLog, 'info', `   - ID найден в URL GET-запроса`);
+          const url = new URL(response.url());
+          wbId = url.searchParams.get('fsupplier');
+      } else if (response.request().method() === 'POST') {
+          this.log(onLog, 'info', `   - ID найден в теле POST-запроса (Payload)`);
+          const json = await response.json();
+          wbId = json.fsupplier?.toString() ?? null;
+      }
+
+      if (wbId) {
+        this.log(onLog, 'success', `   - ID для "${sellerName}" найден: ${wbId}`);
+      }
+    } catch (e: any) {
+        this.log(onLog, 'warning', `   - Ошибка при поиске ID для "${sellerName}": ${e.message}`);
+    } finally {
+      try {
+        const sellerCheckbox = sellerSection.locator('span.checkbox-with-text__text', { hasText: new RegExp(`^${sellerName}$`, 'i') });
+        if (await sellerCheckbox.isVisible()) {
+          await sellerCheckbox.click();
+        }
+        await this.randomDelay(1000, 1500);
+        await sellerSection.locator('input.j-search-filter').clear();
+      } catch {
+        this.log(onLog, 'warning', `   - Не удалось сбросить фильтр для "${sellerName}".`);
+      }
+    }
+    
+    return wbId;
+  }
+
+  private async extractTotalSales(page: Page): Promise<number | null> {
+    try {
+      const salesElement = page.locator('p.seller-details__parameter-value--delivered').first();
+      const salesText = await salesElement.textContent({ timeout: 5000 });
+      return salesText ? parseInt(salesText.replace(/\s/g, '')) : null;
+    } catch { return null; }
+  }
+
+  private async extractMonthsOnPlatform(page: Page): Promise<number | null> {
+    try {
+      const timeElement = page.locator('p.seller-details__parameter-value--time').first();
+      const timeText = await timeElement.textContent({ timeout: 5000 });
+      if (!timeText) return null;
+      let totalMonths = 0;
+      const yearMatch = timeText.match(/(\d+)\s+год|года|лет/);
+      const monthMatch = timeText.match(/(\d+)\s+мес/);
+      if (yearMatch) totalMonths += parseInt(yearMatch[1]) * 12;
+      if (monthMatch) totalMonths += parseInt(monthMatch[1]);
+      return totalMonths > 0 ? totalMonths : 1;
+    } catch { return null; }
+  }
+  
+  private async extractSellerInfo(page: Page, onLog: ScraperOptions["onLog"]): Promise<{ inn: string | null; firmName: string | null; firmAddress: string | null; }> {
+    try {
+      await page.locator('span.seller-details__tip-info').click({ timeout: 5000 });
+      
+      const tooltip = page.locator('.tooltip-supplier .tooltip__content:has-text("ИНН")');
+      await tooltip.waitFor({ state: 'visible', timeout: 5000 });
+      
+      const tooltipText = await tooltip.textContent();
+      
+      if (!tooltipText) {
+        this.log(onLog, 'warning', '   - [Отладка] Tooltip найден, но он пустой.');
+        return { inn: null, firmName: null, firmAddress: null };
+      }
+
+      this.log(onLog, 'info', `   - [Отладка] Содержимое tooltip: "${tooltipText.replace(/\n/g, ' | ')}"`);
+
+      const lines = tooltipText.split('\n').map(line => line.trim());
+      const firmName = lines.length > 0 ? lines[0] : null;
+      const firmAddress = lines.length > 1 ? lines[1] : null;
+      
+      const innMatch = tooltipText.match(/ИНН:\s*(\d+)/i);
+      const inn = innMatch ? innMatch[1] : null;
+
+      this.log(onLog, 'info', `   - Найдено: Имя='${firmName}', Адрес='${firmAddress}', ИНН='${inn}'`);
+
+      return { inn, firmName, firmAddress };
+
+    } catch (error) {
+      this.log(onLog, 'warning', `   - [Отладка] Не удалось кликнуть или найти tooltip с текстом "ИНН".`);
+      return { inn: null, firmName: null, firmAddress: null };
+    }
+  }
+  
+  // --- Служебные методы ---
+
+  private log(onLog: ScraperOptions["onLog"], level: "info" | "success" | "warning" | "error", message: string) {
+    onLog(level, message);
+    console.log(message);
+  }
+
+  private async randomDelay(min = 500, max = 1500) {
+    const ms = Math.floor(Math.random() * (max - min + 1)) + min;
+    await new Promise(resolve => setTimeout(resolve, ms));
+  }
+  
+  private async scrollElement(element: Locator) {
+    await element.evaluate(node => {
+        return new Promise<void>(resolve => {
+            let lastHeight = 0;
+            const interval = setInterval(() => {
+                node.scrollTop = node.scrollHeight;
+                if (node.scrollTop === lastHeight) {
+                    clearInterval(interval);
+                    resolve();
+                }
+                lastHeight = node.scrollTop;
+            }, 200);
+        });
+    });
+  }
+
+  private async closeBrowser(onLog: ScraperOptions["onLog"]) {
+    if (this.browser) {
+      this.log(onLog, "info", "🔄 Закрытие браузера...");
+      await this.browser.close();
+      this.browser = null;
+      this.log(onLog, "success", "✅ Браузер закрыт.");
+    }
   }
 }
