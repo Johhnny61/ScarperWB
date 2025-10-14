@@ -364,9 +364,18 @@ export class WildberriesScraper {
         console.log(`   ${error.message}`);
       } finally {
         if (sellerData.wbId) {
-            console.log('\n💾 Сохранение данных в базу...');
-            await storage.createSeller({ sessionId, ...sellerData, wbId: sellerData.wbId });
-            console.log('  ✅ Сохранено');
+            // Проверка на дубликат
+            console.log('\n🔍 Проверка на дубликат...');
+            const exists = await storage.checkSellerExists(sessionId, sellerData.wbId);
+            
+            if (exists) {
+              this.log(onLog, "warning", `Продавец "${sellerName}" уже существует в текущей сессии (дубликат).`);
+              console.log('  ⚠️  Дубликат! Продавец уже был обработан в этой сессии');
+            } else {
+              console.log('  ✅ Новый продавец, сохраняем...');
+              await storage.createSeller({ sessionId, ...sellerData, wbId: sellerData.wbId });
+              console.log('  ✅ Сохранено в базу данных');
+            }
         } else {
             this.log(onLog, "warning", `Продавец "${sellerName}" не будет сохранен, так как его wbId не найден.`);
             console.log('  ⚠️  Данные не сохранены (нет WB ID)');

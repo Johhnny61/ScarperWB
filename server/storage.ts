@@ -14,7 +14,7 @@ import {
   type InsertScrapingLog,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, and } from "drizzle-orm";
 
 export interface IStorage {
   // Config
@@ -26,6 +26,7 @@ export interface IStorage {
   createSeller(seller: InsertSeller): Promise<Seller>;
   getSellersBySession(sessionId: string): Promise<Seller[]>;
   updateSeller(id: string, data: Partial<Seller>): Promise<Seller>;
+  checkSellerExists(sessionId: string, wbId: string): Promise<boolean>;
   
   // Sessions
   createSession(session: InsertScrapingSession): Promise<ScrapingSession>;
@@ -68,9 +69,12 @@ export class DatabaseStorage implements IStorage {
 
   // Sellers
   async createSeller(seller: InsertSeller): Promise<Seller> {
+    // Generate wb_link if wbId is provided
+    const wbLink = seller.wbId ? `https://www.wildberries.ru/seller/${seller.wbId}` : null;
+    
     const [newSeller] = await db
       .insert(sellers)
-      .values(seller)
+      .values({ ...seller, wbLink })
       .returning();
     return newSeller;
   }
@@ -90,6 +94,18 @@ export class DatabaseStorage implements IStorage {
       .where(eq(sellers.id, id))
       .returning();
     return updated;
+  }
+
+  async checkSellerExists(sessionId: string, wbId: string): Promise<boolean> {
+    const [existing] = await db
+      .select()
+      .from(sellers)
+      .where(and(
+        eq(sellers.sessionId, sessionId),
+        eq(sellers.wbId, wbId)
+      ))
+      .limit(1);
+    return !!existing;
   }
 
   // Sessions

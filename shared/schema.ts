@@ -21,7 +21,10 @@ export const sellers = pgTable("sellers", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   wbName: text("wb_name").notNull(),
   wbId: text("wb_id").notNull(), // Removed unique constraint - can have same seller in different sessions
+  wbLink: text("wb_link"), // Generated link to seller page
   inn: text("inn"),
+  firmName: text("firm_name"), // Company name
+  firmAddress: text("firm_address"), // Company address
   totalSales: integer("total_sales"),
   monthsOnPlatform: integer("months_on_platform"),
   salesPerMonth: integer("sales_per_month"),
