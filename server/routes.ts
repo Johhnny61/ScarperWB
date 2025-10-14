@@ -249,16 +249,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // CSV header
-      const headers = ["Продавец", "WB ID", "Продаж", "Месяцев на платформе", "Продаж/месяц", "ИНН", "Прошел порог"];
+      const headers = ["Продавец", "WB ID", "Ссылка WB", "ИНН", "Название компании", "Адрес", "Продаж", "Месяцев на платформе", "Продаж/месяц", "Прошел порог"];
       
       // CSV rows
       const rows = sellers.map(seller => [
         seller.wbName,
         seller.wbId,
+        seller.wbLink || "",
+        seller.inn || "",
+        seller.firmName || "",
+        seller.firmAddress || "",
         seller.totalSales || "",
         seller.monthsOnPlatform || "",
         seller.salesPerMonth || "",
-        seller.inn || "",
         seller.meetsThreshold ? "Да" : "Нет"
       ]);
 

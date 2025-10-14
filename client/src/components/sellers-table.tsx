@@ -180,17 +180,16 @@ export function SellersTable({ sellers, isLoading, sessionId }: SellersTableProp
               <TableRow>
                 <TableHead className="font-medium">Продавец</TableHead>
                 <TableHead className="font-medium">WB ID</TableHead>
-                <TableHead className="font-medium">Продаж</TableHead>
-                <TableHead className="font-medium">Месяцев</TableHead>
-                <TableHead className="font-medium">Продаж/мес</TableHead>
+                <TableHead className="font-medium">Компания</TableHead>
                 <TableHead className="font-medium">ИНН</TableHead>
+                <TableHead className="font-medium">Продаж/мес</TableHead>
                 <TableHead className="font-medium text-center">Статус</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filteredSellers.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-24 text-center">
+                  <TableCell colSpan={6} className="h-24 text-center">
                     <div className="text-muted-foreground text-sm">
                       Нет результатов по запросу
                     </div>
@@ -203,18 +202,33 @@ export function SellersTable({ sellers, isLoading, sessionId }: SellersTableProp
                       {seller.wbName}
                     </TableCell>
                     <TableCell>
-                      <code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded" data-testid={`text-wb-id-${seller.id}`}>
-                        {seller.wbId}
-                      </code>
+                      {seller.wbLink ? (
+                        <a 
+                          href={seller.wbLink} 
+                          target="_blank" 
+                          rel="noopener noreferrer"
+                          className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded hover:bg-muted/80 transition-colors inline-block"
+                          data-testid={`link-wb-${seller.id}`}
+                        >
+                          {seller.wbId}
+                        </a>
+                      ) : (
+                        <code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded" data-testid={`text-wb-id-${seller.id}`}>
+                          {seller.wbId}
+                        </code>
+                      )}
                     </TableCell>
-                    <TableCell data-testid={`text-total-sales-${seller.id}`}>
-                      {seller.totalSales?.toLocaleString() || "—"}
-                    </TableCell>
-                    <TableCell data-testid={`text-months-${seller.id}`}>
-                      {seller.monthsOnPlatform || "—"}
-                    </TableCell>
-                    <TableCell data-testid={`text-sales-per-month-${seller.id}`}>
-                      {seller.salesPerMonth?.toLocaleString() || "—"}
+                    <TableCell className="max-w-[200px]">
+                      <div className="truncate" title={seller.firmName || seller.firmAddress || "—"}>
+                        <div className="text-sm font-medium" data-testid={`text-firm-name-${seller.id}`}>
+                          {seller.firmName || "—"}
+                        </div>
+                        {seller.firmAddress && (
+                          <div className="text-xs text-muted-foreground truncate" data-testid={`text-firm-address-${seller.id}`}>
+                            {seller.firmAddress}
+                          </div>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell>
                       {seller.inn ? (
@@ -224,6 +238,11 @@ export function SellersTable({ sellers, isLoading, sessionId }: SellersTableProp
                       ) : (
                         <span className="text-muted-foreground text-xs">—</span>
                       )}
+                    </TableCell>
+                    <TableCell data-testid={`text-sales-per-month-${seller.id}`}>
+                      <span className="font-medium">
+                        {seller.salesPerMonth?.toLocaleString() || "—"}
+                      </span>
                     </TableCell>
                     <TableCell className="text-center">
                       {seller.meetsThreshold ? (
