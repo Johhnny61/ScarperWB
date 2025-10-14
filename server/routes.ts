@@ -215,6 +215,55 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // GET /api/sellers/:sessionId/export - Export sellers to CSV
+  app.get("/api/sellers/:sessionId/export", async (req, res) => {
+    try {
+      const sellers = await storage.getSellersBySession(req.params.sessionId);
+      
+      if (sellers.length === 0) {
+        return res.status(404).json({ message: "No sellers found for this session" });
+      }
+
+      // CSV header
+      const headers = ["Продавец", "WB ID", "Продаж", "Месяцев на платформе", "Продаж/месяц", "ИНН", "Прошел порог"];
+      
+      // CSV rows
+      const rows = sellers.map(seller => [
+        seller.wbName,
+        seller.wbId,
+        seller.totalSales || "",
+        seller.monthsOnPlatform || "",
+        seller.salesPerMonth || "",
+        seller.inn || "",
+        seller.meetsThreshold ? "Да" : "Нет"
+      ]);
+
+      // Escape CSV values
+      const escapeCsv = (value: any) => {
+        const str = String(value);
+        if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+          return `"${str.replace(/"/g, '""')}"`;
+        }
+        return str;
+      };
+
+      // Generate CSV
+      const csv = [
+        headers.map(escapeCsv).join(','),
+        ...rows.map(row => row.map(escapeCsv).join(','))
+      ].join('\n');
+
+      // Set headers for file download
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="sellers_${req.params.sessionId}.csv"`);
+      
+      // Send BOM for proper UTF-8 encoding in Excel
+      res.send('\uFEFF' + csv);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // GET /api/logs/:sessionId - Get logs by session
   app.get("/api/logs/:sessionId", async (req, res) => {
     try {

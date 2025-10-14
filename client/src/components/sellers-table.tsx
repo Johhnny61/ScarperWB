@@ -1,15 +1,60 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { CheckCircle2, XCircle } from "lucide-react";
+import { CheckCircle2, XCircle, Download } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
 import type { Seller } from "@shared/schema";
 
 interface SellersTableProps {
   sellers: Seller[];
   isLoading?: boolean;
+  sessionId?: string | null;
 }
 
-export function SellersTable({ sellers, isLoading }: SellersTableProps) {
+export function SellersTable({ sellers, isLoading, sessionId }: SellersTableProps) {
+  const { toast } = useToast();
+
+  const handleExport = async () => {
+    if (!sessionId) {
+      toast({
+        title: "Ошибка",
+        description: "Нет активной сессии для экспорта",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      const response = await fetch(`/api/sellers/${sessionId}/export`);
+      
+      if (!response.ok) {
+        throw new Error("Не удалось экспортировать данные");
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `sellers_${sessionId}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+
+      toast({
+        title: "Экспорт завершен",
+        description: "Файл CSV успешно загружен",
+      });
+    } catch (error: any) {
+      toast({
+        title: "Ошибка экспорта",
+        description: error.message || "Не удалось экспортировать данные",
+        variant: "destructive",
+      });
+    }
+  };
+
   if (isLoading) {
     return (
       <Card>
@@ -52,10 +97,25 @@ export function SellersTable({ sellers, isLoading }: SellersTableProps) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-xl font-semibold">Результаты сбора</CardTitle>
-        <CardDescription className="text-sm">
-          Найдено продавцов: {sellers.length}
-        </CardDescription>
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <div>
+            <CardTitle className="text-xl font-semibold">Результаты сбора</CardTitle>
+            <CardDescription className="text-sm">
+              Найдено продавцов: {sellers.length}
+            </CardDescription>
+          </div>
+          {sellers.length > 0 && (
+            <Button 
+              onClick={handleExport}
+              variant="outline"
+              size="sm"
+              data-testid="button-export-csv"
+            >
+              <Download className="mr-2 h-4 w-4" />
+              Экспорт CSV
+            </Button>
+          )}
+        </div>
       </CardHeader>
       <CardContent>
         <div className="rounded-md border">

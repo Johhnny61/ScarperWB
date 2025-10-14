@@ -169,7 +169,7 @@ export default function Dashboard() {
 
             <StatsCards session={session || null} isLoading={sessionLoading} />
 
-            <SellersTable sellers={sellers} isLoading={sellersLoading} />
+            <SellersTable sellers={sellers} isLoading={sellersLoading} sessionId={currentSessionId} />
 
             <LogsPanel logs={logs} isLoading={logsLoading} />
           </div>
