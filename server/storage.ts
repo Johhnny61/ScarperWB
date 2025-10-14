@@ -14,7 +14,7 @@ import {
   type InsertScrapingLog,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and } from "drizzle-orm";
+import { eq, desc } from "drizzle-orm";
 
 export interface IStorage {
   // Config
@@ -26,7 +26,6 @@ export interface IStorage {
   createSeller(seller: InsertSeller): Promise<Seller>;
   getSellersBySession(sessionId: string): Promise<Seller[]>;
   updateSeller(id: string, data: Partial<Seller>): Promise<Seller>;
-  sellerExistsInSession(sessionId: string, wbId: string): Promise<boolean>;
   
   // Sessions
   createSession(session: InsertScrapingSession): Promise<ScrapingSession>;
@@ -91,15 +90,6 @@ export class DatabaseStorage implements IStorage {
       .where(eq(sellers.id, id))
       .returning();
     return updated;
-  }
-
-  async sellerExistsInSession(sessionId: string, wbId: string): Promise<boolean> {
-    const [existing] = await db
-      .select()
-      .from(sellers)
-      .where(and(eq(sellers.sessionId, sessionId), eq(sellers.wbId, wbId)))
-      .limit(1);
-    return !!existing;
   }
 
   // Sessions
