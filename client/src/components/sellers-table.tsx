@@ -1,8 +1,11 @@
+import { useState, useMemo } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { CheckCircle2, XCircle, Download } from "lucide-react";
+import { CheckCircle2, XCircle, Download, Search } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import type { Seller } from "@shared/schema";
 
@@ -14,6 +17,32 @@ interface SellersTableProps {
 
 export function SellersTable({ sellers, isLoading, sessionId }: SellersTableProps) {
   const { toast } = useToast();
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+
+  // Filter and search logic
+  const filteredSellers = useMemo(() => {
+    let result = sellers;
+
+    // Apply status filter
+    if (statusFilter === "qualified") {
+      result = result.filter(seller => seller.meetsThreshold);
+    } else if (statusFilter === "not-qualified") {
+      result = result.filter(seller => !seller.meetsThreshold);
+    }
+
+    // Apply search query
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      result = result.filter(seller => 
+        seller.wbName.toLowerCase().includes(query) ||
+        seller.wbId.toLowerCase().includes(query) ||
+        (seller.inn && seller.inn.toLowerCase().includes(query))
+      );
+    }
+
+    return result;
+  }, [sellers, statusFilter, searchQuery]);
 
   const handleExport = async () => {
     if (!sessionId) {
@@ -102,6 +131,7 @@ export function SellersTable({ sellers, isLoading, sessionId }: SellersTableProp
             <CardTitle className="text-xl font-semibold">Результаты сбора</CardTitle>
             <CardDescription className="text-sm">
               Найдено продавцов: {sellers.length}
+              {filteredSellers.length !== sellers.length && ` (показано: ${filteredSellers.length})`}
             </CardDescription>
           </div>
           {sellers.length > 0 && (
@@ -116,6 +146,32 @@ export function SellersTable({ sellers, isLoading, sessionId }: SellersTableProp
             </Button>
           )}
         </div>
+
+        {/* Search and Filter Controls */}
+        {sellers.length > 0 && (
+          <div className="flex gap-3 mt-4 flex-wrap">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Поиск по имени, WB ID или ИНН..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-9"
+                data-testid="input-search-sellers"
+              />
+            </div>
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="w-[200px]" data-testid="select-status-filter">
+                <SelectValue placeholder="Фильтр по статусу" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Все продавцы</SelectItem>
+                <SelectItem value="qualified">Прошли порог</SelectItem>
+                <SelectItem value="not-qualified">Не прошли порог</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
       </CardHeader>
       <CardContent>
         <div className="rounded-md border">
@@ -132,49 +188,59 @@ export function SellersTable({ sellers, isLoading, sessionId }: SellersTableProp
               </TableRow>
             </TableHeader>
             <TableBody>
-              {sellers.map((seller) => (
-                <TableRow key={seller.id} data-testid={`row-seller-${seller.id}`}>
-                  <TableCell className="font-medium" data-testid={`text-seller-name-${seller.id}`}>
-                    {seller.wbName}
-                  </TableCell>
-                  <TableCell>
-                    <code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded" data-testid={`text-wb-id-${seller.id}`}>
-                      {seller.wbId}
-                    </code>
-                  </TableCell>
-                  <TableCell data-testid={`text-total-sales-${seller.id}`}>
-                    {seller.totalSales?.toLocaleString() || "—"}
-                  </TableCell>
-                  <TableCell data-testid={`text-months-${seller.id}`}>
-                    {seller.monthsOnPlatform || "—"}
-                  </TableCell>
-                  <TableCell data-testid={`text-sales-per-month-${seller.id}`}>
-                    {seller.salesPerMonth?.toLocaleString() || "—"}
-                  </TableCell>
-                  <TableCell>
-                    {seller.inn ? (
-                      <code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded" data-testid={`text-inn-${seller.id}`}>
-                        {seller.inn}
-                      </code>
-                    ) : (
-                      <span className="text-muted-foreground text-xs">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-center">
-                    {seller.meetsThreshold ? (
-                      <Badge variant="default" className="bg-chart-2 hover:bg-chart-2/90" data-testid={`badge-qualified-${seller.id}`}>
-                        <CheckCircle2 className="h-3 w-3 mr-1" />
-                        Прошел
-                      </Badge>
-                    ) : (
-                      <Badge variant="secondary" data-testid={`badge-not-qualified-${seller.id}`}>
-                        <XCircle className="h-3 w-3 mr-1" />
-                        Не прошел
-                      </Badge>
-                    )}
+              {filteredSellers.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="h-24 text-center">
+                    <div className="text-muted-foreground text-sm">
+                      Нет результатов по запросу
+                    </div>
                   </TableCell>
                 </TableRow>
-              ))}
+              ) : (
+                filteredSellers.map((seller) => (
+                  <TableRow key={seller.id} data-testid={`row-seller-${seller.id}`}>
+                    <TableCell className="font-medium" data-testid={`text-seller-name-${seller.id}`}>
+                      {seller.wbName}
+                    </TableCell>
+                    <TableCell>
+                      <code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded" data-testid={`text-wb-id-${seller.id}`}>
+                        {seller.wbId}
+                      </code>
+                    </TableCell>
+                    <TableCell data-testid={`text-total-sales-${seller.id}`}>
+                      {seller.totalSales?.toLocaleString() || "—"}
+                    </TableCell>
+                    <TableCell data-testid={`text-months-${seller.id}`}>
+                      {seller.monthsOnPlatform || "—"}
+                    </TableCell>
+                    <TableCell data-testid={`text-sales-per-month-${seller.id}`}>
+                      {seller.salesPerMonth?.toLocaleString() || "—"}
+                    </TableCell>
+                    <TableCell>
+                      {seller.inn ? (
+                        <code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded" data-testid={`text-inn-${seller.id}`}>
+                          {seller.inn}
+                        </code>
+                      ) : (
+                        <span className="text-muted-foreground text-xs">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-center">
+                      {seller.meetsThreshold ? (
+                        <Badge variant="default" className="bg-chart-2 hover:bg-chart-2/90" data-testid={`badge-qualified-${seller.id}`}>
+                          <CheckCircle2 className="h-3 w-3 mr-1" />
+                          Прошел
+                        </Badge>
+                      ) : (
+                        <Badge variant="secondary" data-testid={`badge-not-qualified-${seller.id}`}>
+                          <XCircle className="h-3 w-3 mr-1" />
+                          Не прошел
+                        </Badge>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
             </TableBody>
           </Table>
         </div>
