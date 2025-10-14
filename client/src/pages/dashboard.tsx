@@ -17,48 +17,49 @@ export default function Dashboard() {
   // Get session ID directly from URL
   const searchParams = new URLSearchParams(location.split('?')[1] || '');
   const currentSessionId = searchParams.get('session');
+  
+  console.log('[Dashboard] location:', location, 'sessionId:', currentSessionId);
 
   // Fetch configuration
   const { data: config } = useQuery<ScrapingConfig>({
     queryKey: ["/api/config"],
   });
 
-  // Fetch current session
-  const { data: session, isLoading: sessionLoading } = useQuery<ScrapingSession>({
-    queryKey: ["/api/session", currentSessionId],
-    enabled: !!currentSessionId,
+  // Fetch current session - queryKey changes trigger automatic refetch
+  const { data: session, isLoading: sessionLoading } = useQuery<ScrapingSession | null>({
+    queryKey: ["/api/session", currentSessionId || "none"],
+    queryFn: currentSessionId 
+      ? undefined // Use default queryFn
+      : async () => null, // Return null if no session
     refetchInterval: (query) => {
       const data = query.state.data;
       return data?.status === "running" ? 2000 : false;
     },
   });
+  
+  console.log('[Dashboard] session data:', session, 'loading:', sessionLoading);
 
-  // Fetch sellers
+  // Fetch sellers - queryKey changes trigger automatic refetch
   const { data: sellers = [], isLoading: sellersLoading } = useQuery<Seller[]>({
-    queryKey: ["/api/sellers", currentSessionId],
-    enabled: !!currentSessionId,
+    queryKey: ["/api/sellers", currentSessionId || "none"],
+    queryFn: currentSessionId
+      ? undefined // Use default queryFn
+      : async () => [], // Return empty array if no session
     refetchInterval: (query) => {
       return session?.status === "running" ? 3000 : false;
     },
   });
 
-  // Fetch logs
+  // Fetch logs - queryKey changes trigger automatic refetch
   const { data: logs = [], isLoading: logsLoading } = useQuery<ScrapingLog[]>({
-    queryKey: ["/api/logs", currentSessionId],
-    enabled: !!currentSessionId,
+    queryKey: ["/api/logs", currentSessionId || "none"],
+    queryFn: currentSessionId
+      ? undefined // Use default queryFn
+      : async () => [], // Return empty array if no session
     refetchInterval: (query) => {
       return session?.status === "running" ? 2000 : false;
     },
   });
-
-  // Trigger queries when session ID changes in URL
-  useEffect(() => {
-    if (currentSessionId) {
-      queryClient.invalidateQueries({ queryKey: ["/api/session", currentSessionId] });
-      queryClient.invalidateQueries({ queryKey: ["/api/sellers", currentSessionId] });
-      queryClient.invalidateQueries({ queryKey: ["/api/logs", currentSessionId] });
-    }
-  }, [currentSessionId]);
 
   // WebSocket connection for real-time updates
   useEffect(() => {
