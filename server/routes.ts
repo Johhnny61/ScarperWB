@@ -6,6 +6,7 @@ import { storage } from "./storage";
 import { WildberriesScraper } from "./scraper";
 import { ScraperScheduler } from "./scheduler";
 import { insertScrapingConfigSchema } from "@shared/schema";
+import { log } from "./vite";
 
 // Store active scraper instance
 let activeScraper: WildberriesScraper | null = null;
@@ -20,25 +21,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // WebSocket server setup - on distinct path to avoid conflict with Vite HMR
   const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+  log('WebSocket server initialized on path /ws', 'websocket');
 
   wss.on('connection', (ws: WebSocket) => {
-    console.log('WebSocket client connected');
+    log('Client connected', 'websocket');
     wsClients.add(ws);
 
     ws.on('message', (message: string) => {
       try {
         const data = JSON.parse(message.toString());
         if (data.type === 'subscribe') {
-          // Client subscribed to session updates
-          console.log(`Client subscribed to session: ${data.sessionId}`);
+          log(`Client subscribed to session: ${data.sessionId}`, 'websocket');
         }
       } catch (e) {
-        console.error('WebSocket message error:', e);
+        log(`Message error: ${e}`, 'websocket');
       }
     });
 
     ws.on('close', () => {
-      console.log('WebSocket client disconnected');
+      log('Client disconnected', 'websocket');
       wsClients.delete(ws);
     });
   });
