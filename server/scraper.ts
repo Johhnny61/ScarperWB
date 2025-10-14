@@ -36,86 +36,134 @@ export class WildberriesScraper {
     }
 
     try {
+      console.log('\n🚀 ========== СТАРТ СКРАПИНГА ==========');
+      console.log(`📋 Session ID: ${sessionId}`);
+      console.log(`🔗 URL: ${config.searchUrl}`);
+      console.log(`🌍 Страны: ${config.countries}`);
+      console.log(`📊 Мин. продаж/месяц: ${config.minSalesPerMonth}`);
+      console.log('=====================================\n');
+
       onLog("info", "Запуск браузера...");
+      console.log('🌐 Запуск Chromium браузера...');
       this.browser = await chromium.launch({ 
         headless: false,
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
       });
+      console.log('✅ Браузер запущен успешно');
+      
       const context = await this.browser.newContext();
+      console.log('✅ Контекст браузера создан');
+      
       const page = await context.newPage();
+      console.log('✅ Новая страница открыта');
 
       onLog("info", `Переход на страницу: ${config.searchUrl}`);
+      console.log(`\n🔗 Переход на страницу поиска Wildberries...`);
       await page.goto(config.searchUrl, { waitUntil: "networkidle" });
+      console.log('✅ Страница загружена');
 
       // Wait for page to load
+      console.log('⏳ Ожидание загрузки элементов (2 сек)...');
       await page.waitForTimeout(2000);
+      console.log('✅ Страница готова к работе');
 
       onLog("info", "Открытие фильтров...");
+      console.log('\n📋 Открытие панели фильтров...');
       // Click "Все фильтры" button
       const filterButton = page.locator('button.dropdown-filter__btn--all').first();
       if (await filterButton.isVisible()) {
+        console.log('🖱️  Клик по кнопке "Все фильтры"');
         await filterButton.click();
         await page.waitForTimeout(1000);
+        console.log('✅ Панель фильтров открыта');
+      } else {
+        console.log('⚠️  Кнопка "Все фильтры" не найдена');
       }
 
       // Apply country filters
       onLog("info", `Применение фильтров по странам: ${config.countries}`);
       const countries = config.countries.split(',').map(c => c.trim());
+      console.log(`\n🌍 Применение фильтров по странам (${countries.length} стран):`);
       
       for (const country of countries) {
         try {
+          console.log(`  🔍 Поиск страны: "${country}"...`);
           const countryCheckbox = page.locator(`text="${country}"`).first();
           if (await countryCheckbox.isVisible({ timeout: 3000 })) {
+            console.log(`  ✅ Страна найдена, выбираем...`);
             await countryCheckbox.click();
             await page.waitForTimeout(500);
+            console.log(`  ✅ "${country}" выбрана`);
+          } else {
+            console.log(`  ⚠️  Страна "${country}" не найдена`);
           }
         } catch (e) {
           onLog("warning", `Страна "${country}" не найдена в фильтрах`);
+          console.log(`  ❌ Ошибка при выборе "${country}": ${e}`);
         }
       }
 
       // Click "Показать" button
       onLog("info", "Применение фильтров...");
+      console.log('\n🎯 Применение выбранных фильтров...');
       const showButton = page.locator('button.filters-desktop__btn-main').first();
       if (await showButton.isVisible()) {
+        console.log('🖱️  Клик по кнопке "Показать"');
         await showButton.click();
         await page.waitForTimeout(3000);
+        console.log('✅ Фильтры применены, страница обновляется...');
+      } else {
+        console.log('⚠️  Кнопка "Показать" не найдена');
       }
 
       // Re-open filters to get sellers list
       onLog("info", "Получение списка продавцов...");
+      console.log('\n👥 Получение списка продавцов...');
       if (await filterButton.isVisible()) {
+        console.log('🖱️  Повторное открытие фильтров...');
         await filterButton.click();
         await page.waitForTimeout(1000);
+        console.log('✅ Фильтры открыты');
       }
 
       // Scroll to seller filter section
+      console.log('🔍 Поиск секции "Продавец"...');
       const sellerSection = page.locator('h3:has-text("Продавец")').first();
       if (await sellerSection.isVisible()) {
+        console.log('📜 Прокрутка к секции продавцов...');
         await sellerSection.scrollIntoViewIfNeeded();
         await page.waitForTimeout(500);
+        console.log('✅ Секция видна');
       }
 
       // Expand seller section
+      console.log('📂 Раскрытие списка продавцов...');
       const expandButton = page.locator('button.filter-item__collapse').filter({ has: page.locator('h3:has-text("Продавец")') });
       if (await expandButton.isVisible()) {
+        console.log('🖱️  Клик для раскрытия списка...');
         await expandButton.click();
         await page.waitForTimeout(500);
+        console.log('✅ Список раскрыт');
       }
 
       // Get all seller names from checkboxes
+      console.log('📋 Извлечение имен продавцов...');
       const sellerCheckboxes = page.locator('label.checkbox-with-text__content span');
       const sellerNames: string[] = [];
       const count = await sellerCheckboxes.count();
+      console.log(`📊 Найдено элементов: ${count}, обрабатываем до 50...`);
       
       for (let i = 0; i < Math.min(count, 50); i++) {
         const name = await sellerCheckboxes.nth(i).textContent();
         if (name) {
           sellerNames.push(name.trim());
+          console.log(`  ${i + 1}. ${name.trim()}`);
         }
       }
 
       onLog("success", `Найдено продавцов: ${sellerNames.length}`);
+      console.log(`\n✅ Всего продавцов для обработки: ${sellerNames.length}`);
+      console.log('=====================================\n');
       onProgress({ totalSellers: sellerNames.length, processedSellers: 0, qualifiedSellers: 0 });
 
       // Process each seller
@@ -125,31 +173,46 @@ export class WildberriesScraper {
       for (const sellerName of sellerNames) {
         if (this.shouldStop) {
           onLog("warning", "Скрапинг остановлен пользователем");
+          console.log('\n⛔ ОСТАНОВКА: Скрапинг остановлен пользователем');
           break;
         }
 
         try {
+          console.log(`\n${'='.repeat(60)}`);
+          console.log(`🔄 Продавец ${processedCount + 1}/${sellerNames.length}: ${sellerName}`);
+          console.log('='.repeat(60));
+          
           onLog("info", `Обработка продавца: ${sellerName}`);
           
           // Get wb_id from API
+          console.log('🔍 Получение WB ID через API...');
           const wbId = await this.getSellerWbId(page, sellerName);
           if (!wbId) {
             onLog("warning", `WB ID не найден для: ${sellerName}`);
+            console.log(`❌ WB ID не найден для "${sellerName}" - пропускаем`);
             processedCount++;
             onProgress({ totalSellers: sellerNames.length, processedSellers: processedCount, qualifiedSellers: qualifiedCount });
             continue;
           }
+          console.log(`✅ WB ID получен: ${wbId}`);
 
           // Navigate to seller page
+          console.log(`🔗 Переход на страницу продавца: https://www.wildberries.ru/seller/${wbId}`);
           await page.goto(`https://www.wildberries.ru/seller/${wbId}`, { waitUntil: "domcontentloaded" });
           await page.waitForTimeout(2000);
+          console.log('✅ Страница продавца загружена');
 
           // Extract seller statistics
+          console.log('📊 Извлечение статистики...');
           const totalSales = await this.extractTotalSales(page);
+          console.log(`  📈 Всего продаж: ${totalSales || 'не найдено'}`);
+          
           const monthsOnPlatform = await this.extractMonthsOnPlatform(page);
+          console.log(`  📅 Месяцев на платформе: ${monthsOnPlatform || 'не найдено'}`);
 
           if (!totalSales || !monthsOnPlatform) {
             onLog("warning", `Статистика не найдена для: ${sellerName}`);
+            console.log(`⚠️  Недостаточно данных для "${sellerName}" - пропускаем`);
             processedCount++;
             onProgress({ totalSellers: sellerNames.length, processedSellers: processedCount, qualifiedSellers: qualifiedCount });
             continue;
@@ -157,21 +220,30 @@ export class WildberriesScraper {
 
           const salesPerMonth = Math.round(totalSales / monthsOnPlatform);
           onLog("info", `${sellerName}: ${salesPerMonth} продаж/месяц`);
+          console.log(`  💰 Продаж/месяц: ${salesPerMonth}`);
+          console.log(`  🎯 Порог: ${config.minSalesPerMonth}`);
 
           // Check if meets threshold
           const meetsThreshold = salesPerMonth >= config.minSalesPerMonth;
+          console.log(`  ${meetsThreshold ? '✅ Проходит порог' : '❌ НЕ проходит порог'}`);
 
           // Extract INN if qualified
           let inn = null;
           if (meetsThreshold) {
+            console.log('🔍 Извлечение ИНН...');
             inn = await this.extractINN(page);
             if (inn) {
               qualifiedCount++;
               onLog("success", `✓ ${sellerName} квалифицирован (ИНН: ${inn})`);
+              console.log(`  ✅ ИНН найден: ${inn}`);
+              console.log(`  🎉 КВАЛИФИЦИРОВАН! (${qualifiedCount} всего)`);
+            } else {
+              console.log(`  ⚠️  ИНН не найден`);
             }
           }
 
           // Save seller to database
+          console.log('💾 Сохранение в базу данных...');
           await storage.createSeller({
             sessionId,
             wbName: sellerName,
@@ -182,30 +254,47 @@ export class WildberriesScraper {
             salesPerMonth,
             meetsThreshold,
           });
+          console.log('✅ Данные сохранены');
 
           processedCount++;
           onProgress({ totalSellers: sellerNames.length, processedSellers: processedCount, qualifiedSellers: qualifiedCount });
 
           // Small delay between requests
+          console.log('⏳ Пауза 1 сек перед следующим продавцом...');
           await page.waitForTimeout(1000);
 
         } catch (error) {
           onLog("error", `Ошибка при обработке ${sellerName}: ${error}`);
+          console.log(`\n❌ ОШИБКА при обработке "${sellerName}":`);
+          console.log(`   ${error}`);
           processedCount++;
           onProgress({ totalSellers: sellerNames.length, processedSellers: processedCount, qualifiedSellers: qualifiedCount });
         }
       }
 
+      console.log(`\n${'='.repeat(60)}`);
       onLog("success", `Скрапинг завершен. Обработано: ${processedCount}, Квалифицировано: ${qualifiedCount}`);
+      console.log('✅ ========== СКРАПИНГ ЗАВЕРШЕН ==========');
+      console.log(`📊 Обработано продавцов: ${processedCount}`);
+      console.log(`✅ Квалифицировано: ${qualifiedCount}`);
+      console.log(`❌ Не прошли: ${processedCount - qualifiedCount}`);
+      console.log('=' .repeat(60));
       
     } catch (error: any) {
       onLog("error", `Критическая ошибка: ${error.message || error}`);
+      console.log('\n❌ ========== КРИТИЧЕСКАЯ ОШИБКА ==========');
+      console.log(`💥 ${error.message || error}`);
+      console.log(`📍 Stack: ${error.stack}`);
+      console.log('=' .repeat(60));
       throw error;
     } finally {
+      console.log('\n🔄 Закрытие браузера...');
       if (this.browser) {
         await this.browser.close();
         this.browser = null;
+        console.log('✅ Браузер закрыт');
       }
+      console.log('👋 Завершение работы скрапера\n');
     }
   }
 
