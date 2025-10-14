@@ -9,6 +9,9 @@ export const scrapingConfigs = pgTable("scraping_configs", {
   searchUrl: text("search_url").notNull(),
   countries: text("countries").notNull(), // comma-separated
   minSalesPerMonth: integer("min_sales_per_month").notNull().default(500),
+  schedulerEnabled: boolean("scheduler_enabled").default(false),
+  scheduleIntervalHours: integer("schedule_interval_hours").default(24), // Run every N hours
+  lastScheduledRun: timestamp("last_scheduled_run"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });

@@ -4,11 +4,13 @@ import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
 import { WildberriesScraper } from "./scraper";
+import { ScraperScheduler } from "./scheduler";
 import { insertScrapingConfigSchema } from "@shared/schema";
 
 // Store active scraper instance
 let activeScraper: WildberriesScraper | null = null;
 let activeSessionId: string | null = null;
+let scheduler: ScraperScheduler | null = null;
 
 // WebSocket clients
 const wsClients = new Set<WebSocket>();
@@ -50,6 +52,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
     });
   }
+
+  // Initialize scheduler
+  scheduler = new ScraperScheduler(wsClients, broadcast);
+  scheduler.start();
 
   // GET /api/config - Get latest configuration
   app.get("/api/config", async (req, res) => {

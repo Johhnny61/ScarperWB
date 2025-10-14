@@ -20,6 +20,7 @@ export interface IStorage {
   // Config
   getLatestConfig(): Promise<ScrapingConfig | undefined>;
   createOrUpdateConfig(config: InsertScrapingConfig): Promise<ScrapingConfig>;
+  updateConfig(id: string, data: Partial<ScrapingConfig>): Promise<ScrapingConfig>;
   
   // Sellers
   createSeller(seller: InsertSeller): Promise<Seller>;
@@ -54,6 +55,15 @@ export class DatabaseStorage implements IStorage {
       .values(config)
       .returning();
     return newConfig;
+  }
+
+  async updateConfig(id: string, data: Partial<ScrapingConfig>): Promise<ScrapingConfig> {
+    const [updated] = await db
+      .update(scrapingConfigs)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(scrapingConfigs.id, id))
+      .returning();
+    return updated;
   }
 
   // Sellers

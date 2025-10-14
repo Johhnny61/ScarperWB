@@ -3,6 +3,8 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { Separator } from "@/components/ui/separator";
 import {
   Form,
   FormControl,
@@ -13,12 +15,14 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { Save } from "lucide-react";
+import { Save, Clock } from "lucide-react";
 
 const configFormSchema = z.object({
   searchUrl: z.string().url({ message: "Введите корректный URL" }),
   countries: z.string().min(1, { message: "Укажите хотя бы одну страну" }),
   minSalesPerMonth: z.coerce.number().min(1, { message: "Минимум 1" }),
+  schedulerEnabled: z.boolean().optional(),
+  scheduleIntervalHours: z.coerce.number().min(1, { message: "Минимум 1 час" }).optional(),
 });
 
 type ConfigFormValues = z.infer<typeof configFormSchema>;
@@ -36,6 +40,8 @@ export function ConfigPanel({ onSave, defaultValues, isLoading }: ConfigPanelPro
       searchUrl: defaultValues?.searchUrl || "https://www.wildberries.ru/catalog/0/search.aspx?search=%D0%BF%D0%BB%D0%B0%D1%82%D1%8C%D1%8F",
       countries: defaultValues?.countries || "Кыргызстан, Россия",
       minSalesPerMonth: defaultValues?.minSalesPerMonth || 500,
+      schedulerEnabled: defaultValues?.schedulerEnabled || false,
+      scheduleIntervalHours: defaultValues?.scheduleIntervalHours || 24,
     },
   });
 
@@ -118,6 +124,63 @@ export function ConfigPanel({ onSave, defaultValues, isLoading }: ConfigPanelPro
                 </FormItem>
               )}
             />
+
+            <Separator />
+
+            <div className="space-y-4">
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 text-muted-foreground" />
+                <h3 className="text-sm font-semibold">Автоматический запуск</h3>
+              </div>
+
+              <FormField
+                control={form.control}
+                name="schedulerEnabled"
+                render={({ field }) => (
+                  <FormItem className="flex flex-row items-center justify-between rounded-lg border p-3">
+                    <div className="space-y-0.5">
+                      <FormLabel className="text-sm font-medium">
+                        Планировщик
+                      </FormLabel>
+                      <FormDescription className="text-xs">
+                        Автоматический запуск по расписанию
+                      </FormDescription>
+                    </div>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        data-testid="switch-scheduler-enabled"
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+
+              {form.watch("schedulerEnabled") && (
+                <FormField
+                  control={form.control}
+                  name="scheduleIntervalHours"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-sm font-medium">Интервал (часы)</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="number"
+                          placeholder="24"
+                          {...field}
+                          data-testid="input-schedule-interval"
+                        />
+                      </FormControl>
+                      <FormDescription className="text-xs">
+                        Запускать каждые N часов
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
+            </div>
 
             <Button
               type="submit"
