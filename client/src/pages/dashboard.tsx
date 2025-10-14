@@ -12,17 +12,11 @@ import type { ScrapingConfig, ScrapingSession, Seller, ScrapingLog } from "@shar
 
 export default function Dashboard() {
   const { toast } = useToast();
-  const [location] = useLocation();
-  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
-
-  // Handle session parameter from history page
-  useEffect(() => {
-    const searchParams = new URLSearchParams(location.split('?')[1] || '');
-    const sessionParam = searchParams.get('session');
-    if (sessionParam) {
-      setCurrentSessionId(sessionParam);
-    }
-  }, [location]);
+  const [location, navigate] = useLocation();
+  
+  // Get session ID directly from URL
+  const searchParams = new URLSearchParams(location.split('?')[1] || '');
+  const currentSessionId = searchParams.get('session');
 
   // Fetch configuration
   const { data: config } = useQuery<ScrapingConfig>({
@@ -56,6 +50,15 @@ export default function Dashboard() {
       return session?.status === "running" ? 2000 : false;
     },
   });
+
+  // Trigger queries when session ID changes in URL
+  useEffect(() => {
+    if (currentSessionId) {
+      queryClient.invalidateQueries({ queryKey: ["/api/session", currentSessionId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/sellers", currentSessionId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/logs", currentSessionId] });
+    }
+  }, [currentSessionId]);
 
   // WebSocket connection for real-time updates
   useEffect(() => {
@@ -127,12 +130,13 @@ export default function Dashboard() {
   // Start scraping mutation
   const startScrapingMutation = useMutation({
     mutationFn: async () => {
-      const response = await apiRequest("POST", "/api/scraping/start", {}) as unknown;
-      return response as { sessionId: string };
+      const response = await apiRequest("POST", "/api/scraping/start", {});
+      const data = await response.json();
+      return data as { sessionId: string };
     },
     onSuccess: (data) => {
-      setCurrentSessionId(data.sessionId);
-      queryClient.invalidateQueries({ queryKey: ["/api/session"] });
+      // Navigate to dashboard with session parameter (location change triggers refetch)
+      navigate(`/?session=${data.sessionId}`);
       toast({
         title: "Скрапинг запущен",
         description: "Процесс сбора данных начался",
@@ -176,7 +180,13 @@ export default function Dashboard() {
           <div className="lg:col-span-1 space-y-6">
             <ConfigPanel
               onSave={(values) => saveConfigMutation.mutate(values)}
-              defaultValues={config}
+              defaultValues={config ? {
+                searchUrl: config.searchUrl,
+                countries: config.countries,
+                minSalesPerMonth: config.minSalesPerMonth,
+                schedulerEnabled: config.schedulerEnabled ?? false,
+                scheduleIntervalHours: config.scheduleIntervalHours ?? 24,
+              } : undefined}
               isLoading={saveConfigMutation.isPending}
             />
           </div>
