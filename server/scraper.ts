@@ -31,17 +31,30 @@ export class WildberriesScraper {
   private shouldStop = false;
 
   async start(options: ScraperOptions) {
-    const { config, onLog } = options;
-    this.log(onLog, "info", "🚀 ========== СТАРТ СКРАПИНГА ==========");
-    this.log(onLog, "info", `🔗 URL: ${config.searchUrl}`);
-    this.log(onLog, "info", `🌍 Страны: ${config.countries}`);
-    this.log(onLog, "info", `📊 Мин. продаж/месяц: ${config.minSalesPerMonth}`);
+    const { sessionId, config, onLog, onProgress } = options;
+
+    if (DEMO_MODE) {
+      return this.runDemoScraping(options);
+    }
 
     try {
-      await this.initializeBrowser(onLog);
-      if (!this.page || !this.browser) throw new Error("Браузер не был инициализирован.");
+      console.log('\n🚀 ========== СТАРТ СКРАПИНГА ==========');
+      console.log(`📋 Session ID: ${sessionId}`);
+      console.log(`🔗 URL: ${config.searchUrl}`);
+      console.log(`🌍 Страны: ${config.countries}`);
+      console.log(`📊 Мин. продаж/месяц: ${config.minSalesPerMonth}`);
+      console.log('=====================================\n');
 
-      await this.applyFilters(this.page, config, onLog);
+      onLog("info", "Запуск браузера...");
+      console.log('🌐 Запуск Chromium браузера...');
+      this.browser = await chromium.launch({ 
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+      });
+      console.log('✅ Браузер запущен успешно');
+      
+      const context = await this.browser.newContext();
+      console.log('✅ Контекст браузера создан');
       
       const sellerNames = await this.getSellerNames(this.page, onLog);
       if (sellerNames.length === 0) {
