@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import { ConfigPanel } from "@/components/config-panel";
 import { ControlPanel } from "@/components/control-panel";
 import { SellersTable } from "@/components/sellers-table";
@@ -11,7 +12,17 @@ import type { ScrapingConfig, ScrapingSession, Seller, ScrapingLog } from "@shar
 
 export default function Dashboard() {
   const { toast } = useToast();
+  const [location] = useLocation();
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+
+  // Handle session parameter from history page
+  useEffect(() => {
+    const searchParams = new URLSearchParams(location.split('?')[1] || '');
+    const sessionParam = searchParams.get('session');
+    if (sessionParam) {
+      setCurrentSessionId(sessionParam);
+    }
+  }, [location]);
 
   // Fetch configuration
   const { data: config } = useQuery<ScrapingConfig>({
