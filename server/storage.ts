@@ -29,6 +29,7 @@ export interface IStorage {
   // Sessions
   createSession(session: InsertScrapingSession): Promise<ScrapingSession>;
   getSession(id: string): Promise<ScrapingSession | undefined>;
+  getAllSessions(): Promise<ScrapingSession[]>;
   updateSession(id: string, data: Partial<ScrapingSession>): Promise<ScrapingSession>;
   
   // Logs
@@ -96,6 +97,14 @@ export class DatabaseStorage implements IStorage {
       .from(scrapingSessions)
       .where(eq(scrapingSessions.id, id));
     return session || undefined;
+  }
+
+  async getAllSessions(): Promise<ScrapingSession[]> {
+    return await db
+      .select()
+      .from(scrapingSessions)
+      .orderBy(desc(scrapingSessions.startedAt))
+      .limit(50);
   }
 
   async updateSession(id: string, data: Partial<ScrapingSession>): Promise<ScrapingSession> {
