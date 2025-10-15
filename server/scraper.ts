@@ -189,14 +189,31 @@ export class WildberriesScraper {
     await page.locator('button.dropdown-filter__btn--all').first().click();
     console.log('🖱️  Повторное открытие панели фильтров...');
     
-    await page.waitForSelector('.filters-desktop', { state: 'visible' });
+    await page.waitForSelector('.filters-desktop', { state: 'visible', timeout: 30000 });
     console.log('✅ Панель фильтров открыта');
 
     const sellerSection = page.locator('.filters-desktop__item--fsupplier');
     console.log('🔍 Поиск секции продавцов (.filters-desktop__item--fsupplier)...');
     
-    await sellerSection.scrollIntoViewIfNeeded();
-    console.log('📜 Прокрутка к секции продавцов выполнена');
+    // Проверка существования элемента перед прокруткой
+    try {
+      await sellerSection.waitFor({ state: 'attached', timeout: 30000 });
+      console.log('✅ Секция продавцов найдена в DOM');
+      
+      await sellerSection.scrollIntoViewIfNeeded({ timeout: 30000 });
+      console.log('📜 Прокрутка к секции продавцов выполнена');
+    } catch (error: any) {
+      this.log(onLog, "error", `❌ Секция продавцов не найдена: ${error.message}`);
+      console.log('❌ КРИТИЧЕСКАЯ ОШИБКА: Секция продавцов (.filters-desktop__item--fsupplier) не найдена!');
+      console.log('   Возможные причины:');
+      console.log('   1. Wildberries изменил структуру страницы');
+      console.log('   2. Страница загружается слишком медленно');
+      console.log('   3. Антибот система блокирует автоматизацию');
+      console.log('   Попробуйте:');
+      console.log('   - Проверить URL страницы в браузере');
+      console.log('   - Убедиться что фильтры отображаются корректно');
+      throw new Error(`Секция продавцов не найдена на странице. ${error.message}`);
+    }
 
     try {
         this.log(onLog, "info", "   - Попытка нажать 'Показать все'...");
@@ -545,7 +562,7 @@ export class WildberriesScraper {
     } catch (error) {
       this.log(onLog, 'warning', `   - [Отладка] Не удалось кликнуть или найти tooltip с текстом "ИНН".`);
       console.log('    ❌ Не удалось извлечь данные из tooltip');
-      return { inn, firmName: null, firmAddress: null };
+      return { inn: null, firmName: null, firmAddress: null };
     }
   }
   
