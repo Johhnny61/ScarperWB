@@ -13,12 +13,23 @@ import type { ScrapingConfig, ScrapingSession, Seller, ScrapingLog } from "@shar
 export default function Dashboard() {
   const { toast } = useToast();
   const [location, navigate] = useLocation();
+  const [urlKey, setUrlKey] = useState(0);
   
   // Get session ID directly from URL
-  const searchParams = new URLSearchParams(location.split('?')[1] || '');
+  const searchParams = new URLSearchParams(window.location.search);
   const currentSessionId = searchParams.get('session');
   
-  console.log('[Dashboard] location:', location, 'sessionId:', currentSessionId);
+  // Listen for URL changes to trigger re-render
+  useEffect(() => {
+    const handleUrlChange = () => {
+      setUrlKey(prev => prev + 1);
+    };
+    
+    window.addEventListener('popstate', handleUrlChange);
+    return () => window.removeEventListener('popstate', handleUrlChange);
+  }, []);
+  
+  console.log('[Dashboard] location:', location, 'sessionId:', currentSessionId, 'urlKey:', urlKey);
 
   // Fetch configuration
   const { data: config } = useQuery<ScrapingConfig>({
@@ -29,7 +40,16 @@ export default function Dashboard() {
   const { data: session, isLoading: sessionLoading } = useQuery<ScrapingSession | null>({
     queryKey: ["/api/session", currentSessionId || "none"],
     queryFn: currentSessionId 
-      ? undefined // Use default queryFn
+      ? async () => {
+          console.log("Fetching session data for:", currentSessionId);
+          const response = await fetch(`/api/session/${currentSessionId}`);
+          if (!response.ok) {
+            throw new Error('Failed to fetch session');
+          }
+          const data = await response.json();
+          console.log("Session data received:", data);
+          return data;
+        }
       : async () => null, // Return null if no session
     refetchInterval: (query) => {
       const data = query.state.data;
@@ -43,7 +63,16 @@ export default function Dashboard() {
   const { data: sellers = [], isLoading: sellersLoading } = useQuery<Seller[]>({
     queryKey: ["/api/sellers", currentSessionId || "none"],
     queryFn: currentSessionId
-      ? undefined // Use default queryFn
+      ? async () => {
+          console.log("Fetching sellers for session:", currentSessionId);
+          const response = await fetch(`/api/sellers/${currentSessionId}`);
+          if (!response.ok) {
+            throw new Error('Failed to fetch sellers');
+          }
+          const data = await response.json();
+          console.log("Sellers data received:", data.length, "items");
+          return data;
+        }
       : async () => [], // Return empty array if no session
     refetchInterval: (query) => {
       return session?.status === "running" ? 3000 : false;
@@ -54,7 +83,16 @@ export default function Dashboard() {
   const { data: logs = [], isLoading: logsLoading } = useQuery<ScrapingLog[]>({
     queryKey: ["/api/logs", currentSessionId || "none"],
     queryFn: currentSessionId
-      ? undefined // Use default queryFn
+      ? async () => {
+          console.log("Fetching logs for session:", currentSessionId);
+          const response = await fetch(`/api/logs/${currentSessionId}`);
+          if (!response.ok) {
+            throw new Error('Failed to fetch logs');
+          }
+          const data = await response.json();
+          console.log("Logs received:", data.length, "items");
+          return data;
+        }
       : async () => [], // Return empty array if no session
     refetchInterval: (query) => {
       return session?.status === "running" ? 2000 : false;
@@ -63,38 +101,57 @@ export default function Dashboard() {
 
   // WebSocket connection for real-time updates
   useEffect(() => {
-    if (!currentSessionId) return;
-
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${protocol}//${window.location.host}/ws`;
+    console.log("Connecting to WebSocket:", wsUrl);
+    
     const socket = new WebSocket(wsUrl);
 
     socket.onopen = () => {
       console.log("WebSocket connected");
-      socket.send(JSON.stringify({ type: "subscribe", sessionId: currentSessionId }));
+      if (currentSessionId) {
+        console.log("Subscribing to session:", currentSessionId);
+        socket.send(JSON.stringify({ type: "subscribe", sessionId: currentSessionId }));
+      }
     };
 
     socket.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      
-      if (data.type === "log") {
-        queryClient.invalidateQueries({ queryKey: ["/api/logs", currentSessionId] });
-      } else if (data.type === "session_update") {
-        queryClient.invalidateQueries({ queryKey: ["/api/session", currentSessionId] });
-      } else if (data.type === "seller_update") {
-        queryClient.invalidateQueries({ queryKey: ["/api/sellers", currentSessionId] });
-      } else if (data.type === "completion" && data.sessionId === currentSessionId) {
-        // Show completion notification with summary
-        const { summary } = data;
-        const totalSellers = summary?.totalSellers ?? 0;
-        const processedSellers = summary?.processedSellers ?? 0;
-        const qualifiedSellers = summary?.qualifiedSellers ?? 0;
+      try {
+        const data = JSON.parse(event.data);
+        console.log("WebSocket message received:", data);
         
-        toast({
-          title: "Скрапинг завершен!",
-          description: `Найдено: ${totalSellers} продавцов | Обработано: ${processedSellers} | Квалифицировано: ${qualifiedSellers}`,
-          duration: 10000,
-        });
+        if (data.type === "log") {
+          // Invalidate logs query to fetch new logs
+          console.log("Invalidating logs query for session:", data.sessionId);
+          queryClient.invalidateQueries({ queryKey: ["/api/logs", data.sessionId] });
+        } else if (data.type === "session_update") {
+          // Invalidate session query to fetch updated session data
+          console.log("Invalidating session query for session:", data.sessionId);
+          queryClient.invalidateQueries({ queryKey: ["/api/session", data.sessionId] });
+        } else if (data.type === "seller_update") {
+          // Invalidate sellers query to fetch updated sellers
+          console.log("Invalidating sellers query for session:", data.sessionId);
+          queryClient.invalidateQueries({ queryKey: ["/api/sellers", data.sessionId] });
+        } else if (data.type === "completion" && data.sessionId === currentSessionId) {
+          // Show completion notification with summary
+          const { summary } = data;
+          const totalSellers = summary?.totalSellers ?? 0;
+          const processedSellers = summary?.processedSellers ?? 0;
+          const qualifiedSellers = summary?.qualifiedSellers ?? 0;
+          
+          toast({
+            title: "Скрапинг завершен!",
+            description: `Найдено: ${totalSellers} продавцов | Обработано: ${processedSellers} | Квалифицировано: ${qualifiedSellers}`,
+            duration: 10000,
+          });
+          
+          // Invalidate all queries to get final data
+          queryClient.invalidateQueries({ queryKey: ["/api/session", currentSessionId] });
+          queryClient.invalidateQueries({ queryKey: ["/api/sellers", currentSessionId] });
+          queryClient.invalidateQueries({ queryKey: ["/api/logs", currentSessionId] });
+        }
+      } catch (error) {
+        console.error("Error parsing WebSocket message:", error);
       }
     };
 
@@ -102,10 +159,15 @@ export default function Dashboard() {
       console.error("WebSocket error:", error);
     };
 
+    socket.onclose = (event) => {
+      console.log("WebSocket closed:", event.code, event.reason);
+    };
+
     return () => {
+      console.log("Closing WebSocket connection");
       socket.close();
     };
-  }, [currentSessionId]);
+  }, [currentSessionId, toast]);
 
   // Save configuration mutation
   const saveConfigMutation = useMutation({
@@ -138,6 +200,7 @@ export default function Dashboard() {
     onSuccess: (data) => {
       // Navigate to dashboard with session parameter (location change triggers refetch)
       navigate(`/?session=${data.sessionId}`);
+      setUrlKey(prev => prev + 1); // Force re-render
       toast({
         title: "Скрапинг запущен",
         description: "Процесс сбора данных начался",

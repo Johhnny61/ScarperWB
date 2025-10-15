@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebSocket Test - Simple</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #1a1a1a;
+            color: #fff;
+        }
+        .container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+        .panel {
+            background: #2a2a2a;
+            border: 1px solid #444;
+            padding: 20px;
+            border-radius: 8px;
+        }
+        h2 {
+            margin-top: 0;
+            color: #4CAF50;
+        }
+        .log {
+            background: #333;
+            border: 1px solid #555;
+            padding: 8px;
+            margin: 5px 0;
+            border-radius: 4px;
+            font-size: 12px;
+            font-family: 'Courier New', monospace;
+        }
+        .log.error {
+            background: #4a1a1a;
+            border-color: #f44336;
+            color: #ff8a80;
+        }
+        .log.success {
+            background: #1a4a1a;
+            border-color: #4caf50;
+            color: #a5d6a7;
+        }
+        .log.info {
+            background: #1a2a4a;
+            border-color: #2196f3;
+            color: #90caf9;
+        }
+        button {
+            background: #2196f3;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px;
+            font-size: 14px;
+        }
+        button:hover {
+            background: #1976d2;
+        }
+        button:disabled {
+            background: #555;
+            cursor: not-allowed;
+        }
+        button.success {
+            background: #4CAF50;
+        }
+        button.success:hover {
+            background: #45a049;
+        }
+        button.danger {
+            background: #f44336;
+        }
+        button.danger:hover {
+            background: #da190b;
+        }
+        #status {
+            font-weight: bold;
+            padding: 10px;
+            border-radius: 4px;
+            margin: 10px 0;
+            text-align: center;
+        }
+        .connected {
+            background: #1a4a1a;
+            color: #4caf50;
+            border: 2px solid #4caf50;
+        }
+        .disconnected {
+            background: #4a1a1a;
+            color: #f44336;
+            border: 2px solid #f44336;
+        }
+        .logs-container {
+            max-height: 400px;
+            overflow-y: auto;
+            background: #1a1a1a;
+            padding: 10px;
+            border-radius: 4px;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+            margin: 20px 0;
+        }
+        .stat {
+            background: #333;
+            padding: 15px;
+            border-radius: 4px;
+            text-align: center;
+        }
+        .stat-value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #4CAF50;
+        }
+        .stat-label {
+            font-size: 12px;
+            color: #999;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔌 WebSocket Test - Wildberries Scraper</h1>
+    
+    <div id="status" class="disconnected">❌ Отключено</div>
+    
+    <div style="text-align: center; margin: 20px 0;">
+        <button id="connectBtn">Подключиться к WebSocket</button>
+        <button id="disconnectBtn" disabled>Отключиться</button>
+        <button id="startScrapingBtn" class="success" disabled>▶️ Запустить скрапинг</button>
+        <button id="stopScrapingBtn" class="danger" disabled>⏹️ Остановить скрапинг</button>
+        <button id="clearLogsBtn">🗑️ Очистить логи</button>
+    </div>
+
+    <div class="stats">
+        <div class="stat">
+            <div class="stat-value" id="totalSellers">0</div>
+            <div class="stat-label">Всего продавцов</div>
+        </div>
+        <div class="stat">
+            <div class="stat-value" id="processedSellers">0</div>
+            <div class="stat-label">Обработано</div>
+        </div>
+        <div class="stat">
+            <div class="stat-value" id="qualifiedSellers">0</div>
+            <div class="stat-label">Квалифицировано</div>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="panel">
+            <h2>📡 WebSocket Логи</h2>
+            <div class="logs-container" id="wsLogs"></div>
+        </div>
+        
+        <div class="panel">
+            <h2>📋 Логи скрапинга</h2>
+            <div class="logs-container" id="scrapingLogs"></div>
+        </div>
+    </div>
+
+    <script>
+        let socket = null;
+        let currentSessionId = null;
+        const statusEl = document.getElementById('status');
+        const wsLogsEl = document.getElementById('wsLogs');
+        const scrapingLogsEl = document.getElementById('scrapingLogs');
+        const connectBtn = document.getElementById('connectBtn');
+        const disconnectBtn = document.getElementById('disconnectBtn');
+        const startScrapingBtn = document.getElementById('startScrapingBtn');
+        const stopScrapingBtn = document.getElementById('stopScrapingBtn');
+        const clearLogsBtn = document.getElementById('clearLogsBtn');
+
+        function addWsLog(message, type = 'info') {
+            const logEl = document.createElement('div');
+            logEl.className = `log ${type}`;
+            logEl.innerHTML = `<strong>${new Date().toLocaleTimeString()}</strong>: ${message}`;
+            wsLogsEl.appendChild(logEl);
+            wsLogsEl.scrollTop = wsLogsEl.scrollHeight;
+        }
+
+        function addScrapingLog(message, type = 'info') {
+            const logEl = document.createElement('div');
+            logEl.className = `log ${type}`;
+            logEl.innerHTML = `<strong>${new Date().toLocaleTimeString()}</strong>: ${message}`;
+            scrapingLogsEl.appendChild(logEl);
+            scrapingLogsEl.scrollTop = scrapingLogsEl.scrollHeight;
+        }
+
+        function updateStatus(connected) {
+            if (connected) {
+                statusEl.textContent = '✅ Подключено';
+                statusEl.className = 'connected';
+                connectBtn.disabled = true;
+                disconnectBtn.disabled = false;
+                startScrapingBtn.disabled = false;
+            } else {
+                statusEl.textContent = '❌ Отключено';
+                statusEl.className = 'disconnected';
+                connectBtn.disabled = false;
+                disconnectBtn.disabled = true;
+                startScrapingBtn.disabled = true;
+                stopScrapingBtn.disabled = true;
+            }
+        }
+
+        function updateStats(session) {
+            document.getElementById('totalSellers').textContent = session.totalSellers || 0;
+            document.getElementById('processedSellers').textContent = session.processedSellers || 0;
+            document.getElementById('qualifiedSellers').textContent = session.qualifiedSellers || 0;
+        }
+
+        function connect() {
+            const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+            const wsUrl = `${protocol}//${window.location.host}/ws`;
+            
+            addWsLog(`Подключение к ${wsUrl}...`, 'info');
+            
+            socket = new WebSocket(wsUrl);
+
+            socket.onopen = () => {
+                addWsLog('✅ WebSocket соединение установлено', 'success');
+                updateStatus(true);
+                
+                if (currentSessionId) {
+                    socket.send(JSON.stringify({ 
+                        type: "subscribe", 
+                        sessionId: currentSessionId 
+                    }));
+                    addWsLog(`Подписка на сессию: ${currentSessionId}`, 'info');
+                }
+            };
+
+            socket.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    addWsLog(`📨 Получено: ${data.type}`, 'info');
+                    
+                    if (data.type === 'log') {
+                        addScrapingLog(data.data.message, data.data.level);
+                    } else if (data.type === 'session_update') {
+                        addWsLog('🔄 Обновление сессии', 'info');
+                        fetchSessionData();
+                    } else if (data.type === 'seller_update') {
+                        addWsLog('👤 Обновление продавцов', 'info');
+                    } else if (data.type === 'completion') {
+                        addWsLog('✅ Скрапинг завершен!', 'success');
+                        addScrapingLog(`Завершено! Всего: ${data.summary.totalSellers}, Обработано: ${data.summary.processedSellers}, Квалифицировано: ${data.summary.qualifiedSellers}`, 'success');
+                        stopScrapingBtn.disabled = true;
+                    }
+                } catch (error) {
+                    addWsLog(`❌ Ошибка парсинга: ${error.message}`, 'error');
+                }
+            };
+
+            socket.onerror = (error) => {
+                addWsLog(`❌ Ошибка WebSocket: ${error}`, 'error');
+            };
+
+            socket.onclose = (event) => {
+                addWsLog(`❌ Соединение закрыто. Код: ${event.code}`, 'error');
+                updateStatus(false);
+            };
+        }
+
+        function disconnect() {
+            if (socket) {
+                socket.close();
+                socket = null;
+            }
+        }
+
+        async function startScraping() {
+            try {
+                addScrapingLog('🚀 Запуск скрапинга...', 'info');
+                const response = await fetch('/api/scraping/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.message);
+                }
+                
+                const data = await response.json();
+                currentSessionId = data.sessionId;
+                
+                addScrapingLog(`✅ Скрапинг запущен! Session ID: ${currentSessionId}`, 'success');
+                addWsLog(`Подписка на сессию: ${currentSessionId}`, 'info');
+                
+                if (socket && socket.readyState === WebSocket.OPEN) {
+                    socket.send(JSON.stringify({ 
+                        type: "subscribe", 
+                        sessionId: currentSessionId 
+                    }));
+                }
+                
+                stopScrapingBtn.disabled = false;
+                startScrapingBtn.disabled = true;
+            } catch (error) {
+                addScrapingLog(`❌ Ошибка запуска: ${error.message}`, 'error');
+            }
+        }
+
+        async function stopScraping() {
+            try {
+                addScrapingLog('⏹️ Остановка скрапинга...', 'info');
+                const response = await fetch('/api/scraping/stop', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.message);
+                }
+                
+                addScrapingLog('✅ Скрапинг остановлен', 'success');
+                stopScrapingBtn.disabled = true;
+                startScrapingBtn.disabled = false;
+            } catch (error) {
+                addScrapingLog(`❌ Ошибка остановки: ${error.message}`, 'error');
+            }
+        }
+
+        async function fetchSessionData() {
+            if (!currentSessionId) return;
+            
+            try {
+                const response = await fetch(`/api/session/${currentSessionId}`);
+                if (response.ok) {
+                    const session = await response.json();
+                    updateStats(session);
+                }
+            } catch (error) {
+                console.error('Error fetching session data:', error);
+            }
+        }
+
+        function clearLogs() {
+            wsLogsEl.innerHTML = '';
+            scrapingLogsEl.innerHTML = '';
+        }
+
+        connectBtn.addEventListener('click', connect);
+        disconnectBtn.addEventListener('click', disconnect);
+        startScrapingBtn.addEventListener('click', startScraping);
+        stopScrapingBtn.addEventListener('click', stopScraping);
+        clearLogsBtn.addEventListener('click', clearLogs);
+
+        // Автоматическое подключение при загрузке страницы
+        window.addEventListener('load', () => {
+            addWsLog('📄 Страница загружена. Готов к подключению.', 'info');
+            // Автоматически подключаемся
+            setTimeout(connect, 500);
+        });
+    </script>
+</body>
+</html>
+

@@ -14,24 +14,30 @@ import {
   type InsertScrapingLog,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and } from "drizzle-orm";
+import { eq, desc, and, sql } from "drizzle-orm";
 
 export interface IStorage {
   // Config
   getLatestConfig(): Promise<ScrapingConfig | undefined>;
+  getAllConfigs(): Promise<ScrapingConfig[]>;
   createOrUpdateConfig(config: InsertScrapingConfig): Promise<ScrapingConfig>;
   updateConfig(id: string, data: Partial<ScrapingConfig>): Promise<ScrapingConfig>;
   
   // Sellers
-  createSeller(seller: InsertSeller): Promise<Seller>;
+  createSeller(seller: InsertSeller): Promise<Seller | null>;
   getSellersBySession(sessionId: string): Promise<Seller[]>;
+  getSellerWbIdsBySession(sessionId: string): Promise<string[]>;
+  getSellerWbIdsByConfig(configId: string): Promise<string[]>;
+  getProcessedCountByConfig(configId: string): Promise<number>;
   updateSeller(id: string, data: Partial<Seller>): Promise<Seller>;
   checkSellerExists(sessionId: string, wbId: string): Promise<boolean>;
+  checkSellerExistsGlobal(wbId: string): Promise<boolean>;
   
   // Sessions
   createSession(session: InsertScrapingSession): Promise<ScrapingSession>;
   getSession(id: string): Promise<ScrapingSession | undefined>;
   getAllSessions(): Promise<ScrapingSession[]>;
+  getLastSessionByConfig(configId: string): Promise<ScrapingSession | undefined>;
   updateSession(id: string, data: Partial<ScrapingSession>): Promise<ScrapingSession>;
   
   // Logs
@@ -48,6 +54,14 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(scrapingConfigs.createdAt))
       .limit(1);
     return config || undefined;
+  }
+
+  async getAllConfigs(): Promise<ScrapingConfig[]> {
+    return await db
+      .select()
+      .from(scrapingConfigs)
+      .orderBy(desc(scrapingConfigs.createdAt))
+      .limit(50);
   }
 
   async createOrUpdateConfig(config: InsertScrapingConfig): Promise<ScrapingConfig> {
@@ -68,15 +82,24 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Sellers
-  async createSeller(seller: InsertSeller): Promise<Seller> {
-    // Generate wb_link if wbId is provided
-    const wbLink = seller.wbId ? `https://www.wildberries.ru/seller/${seller.wbId}` : null;
-    
-    const [newSeller] = await db
-      .insert(sellers)
-      .values({ ...seller, wbLink })
-      .returning();
-    return newSeller;
+  async createSeller(seller: InsertSeller): Promise<Seller | null> {
+    try {
+      // Generate wb_link if wbId is provided
+      const wbLink = seller.wbId ? `https://www.wildberries.ru/seller/${seller.wbId}` : null;
+      
+      const [newSeller] = await db
+        .insert(sellers)
+        .values({ ...seller, wbLink })
+        .returning();
+      return newSeller;
+    } catch (error: any) {
+      // Check if it's a duplicate key error
+      if (error.code === '23505' && error.constraint === 'sellers_wb_id_unique') {
+        console.log(`Продавец с wbId ${seller.wbId} уже существует в базе данных`);
+        return null; // Return null to indicate duplicate
+      }
+      throw error; // Re-throw other errors
+    }
   }
 
   async getSellersBySession(sessionId: string): Promise<Seller[]> {
@@ -85,6 +108,32 @@ export class DatabaseStorage implements IStorage {
       .from(sellers)
       .where(eq(sellers.sessionId, sessionId))
       .orderBy(desc(sellers.createdAt));
+  }
+
+  async getSellerWbIdsBySession(sessionId: string): Promise<string[]> {
+    const rows = await db
+      .select({ wbId: sellers.wbId })
+      .from(sellers)
+      .where(eq(sellers.sessionId, sessionId));
+    return rows.map(r => r.wbId);
+  }
+
+  async getSellerWbIdsByConfig(configId: string): Promise<string[]> {
+    const rows = await db
+      .select({ wbId: sellers.wbId })
+      .from(sellers)
+      .leftJoin(scrapingSessions, eq(sellers.sessionId, scrapingSessions.id))
+      .where(eq(scrapingSessions.configId, configId));
+    return rows.map(r => r.wbId);
+  }
+
+  async getProcessedCountByConfig(configId: string): Promise<number> {
+    const [row] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(sellers)
+      .leftJoin(scrapingSessions, eq(sellers.sessionId, scrapingSessions.id))
+      .where(eq(scrapingSessions.configId, configId));
+    return (row?.count as unknown as number) ?? 0;
   }
 
   async updateSeller(id: string, data: Partial<Seller>): Promise<Seller> {
@@ -104,6 +153,15 @@ export class DatabaseStorage implements IStorage {
         eq(sellers.sessionId, sessionId),
         eq(sellers.wbId, wbId)
       ))
+      .limit(1);
+    return !!existing;
+  }
+
+  async checkSellerExistsGlobal(wbId: string): Promise<boolean> {
+    const [existing] = await db
+      .select({ id: sellers.id })
+      .from(sellers)
+      .where(eq(sellers.wbId, wbId))
       .limit(1);
     return !!existing;
   }
@@ -131,6 +189,16 @@ export class DatabaseStorage implements IStorage {
       .from(scrapingSessions)
       .orderBy(desc(scrapingSessions.startedAt))
       .limit(50);
+  }
+
+  async getLastSessionByConfig(configId: string): Promise<ScrapingSession | undefined> {
+    const [session] = await db
+      .select()
+      .from(scrapingSessions)
+      .where(eq(scrapingSessions.configId, configId))
+      .orderBy(desc(scrapingSessions.startedAt))
+      .limit(1);
+    return session || undefined;
   }
 
   async updateSession(id: string, data: Partial<ScrapingSession>): Promise<ScrapingSession> {

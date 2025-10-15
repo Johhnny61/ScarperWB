@@ -20,7 +20,7 @@ export const scrapingConfigs = pgTable("scraping_configs", {
 export const sellers = pgTable("sellers", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   wbName: text("wb_name").notNull(),
-  wbId: text("wb_id").notNull(), // Removed unique constraint - can have same seller in different sessions
+  wbId: text("wb_id").notNull().unique(), // Unique constraint to prevent duplicates
   wbLink: text("wb_link"), // Generated link to seller page
   inn: text("inn"),
   firmName: text("firm_name"), // Company name

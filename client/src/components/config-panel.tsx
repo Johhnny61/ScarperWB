@@ -38,7 +38,7 @@ export function ConfigPanel({ onSave, defaultValues, isLoading }: ConfigPanelPro
     resolver: zodResolver(configFormSchema),
     defaultValues: {
       searchUrl: defaultValues?.searchUrl || "https://www.wildberries.ru/catalog/0/search.aspx?search=%D0%BF%D0%BB%D0%B0%D1%82%D1%8C%D1%8F",
-      countries: defaultValues?.countries || "Кыргызстан, Россия",
+      countries: defaultValues?.countries || "Киргизия, Россия",
       minSalesPerMonth: defaultValues?.minSalesPerMonth || 500,
       schedulerEnabled: defaultValues?.schedulerEnabled || false,
       scheduleIntervalHours: defaultValues?.scheduleIntervalHours || 24,
@@ -90,7 +90,7 @@ export function ConfigPanel({ onSave, defaultValues, isLoading }: ConfigPanelPro
                   <FormLabel className="text-sm font-medium">Страны производства</FormLabel>
                   <FormControl>
                     <Input
-                      placeholder="Кыргызстан, Россия"
+                      placeholder="Киргизия, Россия"
                       {...field}
                       data-testid="input-countries"
                     />

@@ -72,6 +72,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // GET /api/configs - Get all configurations
+  app.get("/api/configs", async (req, res) => {
+    try {
+      const configs = await storage.getAllConfigs();
+      res.json(configs);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // POST /api/config - Save configuration
   app.post("/api/config", async (req, res) => {
     try {
@@ -83,7 +93,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // POST /api/scraping/start - Start scraping
+  // POST /api/scraping/start - Start scraping (resume if same config)
   app.post("/api/scraping/start", async (req, res) => {
     try {
       if (activeScraper) {
@@ -95,12 +105,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "No configuration found. Please save configuration first." });
       }
 
-      // Create new session
-      const session = await storage.createSession({
-        status: "running",
-        configId: config.id,
-        startedAt: new Date(),
-      });
+      // Try to resume if last session for this config ended with error (stopped by user)
+      const lastSession = await storage.getLastSessionByConfig(config.id);
+      let session = lastSession && lastSession.status !== 'completed'
+        ? lastSession
+        : await storage.createSession({
+            status: "running",
+            configId: config.id,
+            startedAt: new Date(),
+          });
 
       activeSessionId = session.id;
       activeScraper = new WildberriesScraper();
@@ -118,7 +131,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 message,
                 timestamp: new Date(),
               });
-              broadcast({ type: 'log', data: log });
+              broadcast({ type: 'log', sessionId: session.id, data: log });
             },
             onProgress: async (data) => {
               await storage.updateSession(session.id, {
@@ -239,7 +252,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // GET /api/sellers/:sessionId/export - Export sellers to CSV
+  // GET /api/sellers/:sessionId/export - Export sellers to XLSX
   app.get("/api/sellers/:sessionId/export", async (req, res) => {
     try {
       const sellers = await storage.getSellersBySession(req.params.sessionId);
@@ -248,44 +261,55 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "No sellers found for this session" });
       }
 
-      // CSV header
-      const headers = ["Продавец", "WB ID", "Ссылка WB", "ИНН", "Название компании", "Адрес", "Продаж", "Месяцев на платформе", "Продаж/месяц", "Прошел порог"];
-      
-      // CSV rows
-      const rows = sellers.map(seller => [
-        seller.wbName,
-        seller.wbId,
-        seller.wbLink || "",
-        seller.inn || "",
-        seller.firmName || "",
-        seller.firmAddress || "",
-        seller.totalSales || "",
-        seller.monthsOnPlatform || "",
-        seller.salesPerMonth || "",
-        seller.meetsThreshold ? "Да" : "Нет"
-      ]);
+      // Import XLSX library
+      const XLSX = await import('xlsx');
 
-      // Escape CSV values
-      const escapeCsv = (value: any) => {
-        const str = String(value);
-        if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-          return `"${str.replace(/"/g, '""')}"`;
-        }
-        return str;
-      };
+      // Prepare data for XLSX
+      const worksheetData = sellers.map(seller => ({
+        "Продавец": seller.wbName,
+        "WB ID": seller.wbId,
+        "Ссылка WB": seller.wbLink || "",
+        "ИНН": seller.inn || "",
+        "Название компании": seller.firmName || "",
+        "Адрес": seller.firmAddress || "",
+        "Продаж": seller.totalSales || 0,
+        "Месяцев на платформе": seller.monthsOnPlatform || 0,
+        "Продаж/месяц": seller.salesPerMonth || 0,
+        "Прошел порог": seller.meetsThreshold ? "Да" : "Нет"
+      }));
 
-      // Generate CSV
-      const csv = [
-        headers.map(escapeCsv).join(','),
-        ...rows.map(row => row.map(escapeCsv).join(','))
-      ].join('\n');
+      // Create workbook and worksheet
+      const workbook = XLSX.utils.book_new();
+      const worksheet = XLSX.utils.json_to_sheet(worksheetData);
+
+      // Set column widths
+      const columnWidths = [
+        { wch: 30 }, // Продавец
+        { wch: 15 }, // WB ID
+        { wch: 50 }, // Ссылка WB
+        { wch: 15 }, // ИНН
+        { wch: 40 }, // Название компании
+        { wch: 50 }, // Адрес
+        { wch: 12 }, // Продаж
+        { wch: 20 }, // Месяцев на платформе
+        { wch: 15 }, // Продаж/месяц
+        { wch: 15 }  // Прошел порог
+      ];
+      worksheet['!cols'] = columnWidths;
+
+      // Add worksheet to workbook
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Продавцы");
+
+      // Generate XLSX buffer
+      const xlsxBuffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
 
       // Set headers for file download
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="sellers_${req.params.sessionId}.csv"`);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="sellers_${req.params.sessionId}.xlsx"`);
+      res.setHeader('Content-Length', xlsxBuffer.length);
       
-      // Send BOM for proper UTF-8 encoding in Excel
-      res.send('\uFEFF' + csv);
+      // Send XLSX file
+      res.send(xlsxBuffer);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

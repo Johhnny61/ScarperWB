@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebSocket Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .log {
+            background: #f5f5f5;
+            border: 1px solid #ddd;
+            padding: 10px;
+            margin: 5px 0;
+            border-radius: 4px;
+        }
+        .error {
+            background: #ffebee;
+            border-color: #f44336;
+        }
+        .success {
+            background: #e8f5e8;
+            border-color: #4caf50;
+        }
+        .info {
+            background: #e3f2fd;
+            border-color: #2196f3;
+        }
+        button {
+            background: #2196f3;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background: #1976d2;
+        }
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        #status {
+            font-weight: bold;
+            padding: 10px;
+            border-radius: 4px;
+            margin: 10px 0;
+        }
+        .connected {
+            background: #e8f5e8;
+            color: #2e7d32;
+        }
+        .disconnected {
+            background: #ffebee;
+            color: #c62828;
+        }
+    </style>
+</head>
+<body>
+    <h1>Тест WebSocket соединения</h1>
+    
+    <div id="status" class="disconnected">Отключено</div>
+    
+    <div>
+        <button id="connectBtn">Подключиться</button>
+        <button id="disconnectBtn" disabled>Отключиться</button>
+        <button id="testBtn" disabled>Отправить тестовое сообщение</button>
+    </div>
+    
+    <h2>Логи:</h2>
+    <div id="logs"></div>
+
+    <script>
+        let socket = null;
+        const statusEl = document.getElementById('status');
+        const logsEl = document.getElementById('logs');
+        const connectBtn = document.getElementById('connectBtn');
+        const disconnectBtn = document.getElementById('disconnectBtn');
+        const testBtn = document.getElementById('testBtn');
+
+        function addLog(message, type = 'info') {
+            const logEl = document.createElement('div');
+            logEl.className = `log ${type}`;
+            logEl.innerHTML = `<strong>${new Date().toLocaleTimeString()}</strong>: ${message}`;
+            logsEl.appendChild(logEl);
+            logsEl.scrollTop = logsEl.scrollHeight;
+        }
+
+        function updateStatus(connected) {
+            if (connected) {
+                statusEl.textContent = 'Подключено';
+                statusEl.className = 'connected';
+                connectBtn.disabled = true;
+                disconnectBtn.disabled = false;
+                testBtn.disabled = false;
+            } else {
+                statusEl.textContent = 'Отключено';
+                statusEl.className = 'disconnected';
+                connectBtn.disabled = false;
+                disconnectBtn.disabled = true;
+                testBtn.disabled = true;
+            }
+        }
+
+        function connect() {
+            const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+            const wsUrl = `${protocol}//${window.location.host}/ws`;
+            
+            addLog(`Подключение к ${wsUrl}...`, 'info');
+            
+            socket = new WebSocket(wsUrl);
+
+            socket.onopen = () => {
+                addLog('WebSocket соединение установлено', 'success');
+                updateStatus(true);
+                
+                // Подписываемся на тестовую сессию
+                socket.send(JSON.stringify({ 
+                    type: "subscribe", 
+                    sessionId: "test-session" 
+                }));
+                addLog('Отправлена подписка на тестовую сессию', 'info');
+            };
+
+            socket.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    addLog(`Получено сообщение: ${JSON.stringify(data, null, 2)}`, 'info');
+                } catch (error) {
+                    addLog(`Ошибка парсинга сообщения: ${error.message}`, 'error');
+                }
+            };
+
+            socket.onerror = (error) => {
+                addLog(`Ошибка WebSocket: ${error}`, 'error');
+            };
+
+            socket.onclose = (event) => {
+                addLog(`Соединение закрыто. Код: ${event.code}, Причина: ${event.reason}`, 'error');
+                updateStatus(false);
+            };
+        }
+
+        function disconnect() {
+            if (socket) {
+                socket.close();
+                socket = null;
+            }
+        }
+
+        function sendTestMessage() {
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                const testMessage = {
+                    type: "test",
+                    message: "Тестовое сообщение от клиента",
+                    timestamp: new Date().toISOString()
+                };
+                socket.send(JSON.stringify(testMessage));
+                addLog(`Отправлено тестовое сообщение: ${JSON.stringify(testMessage)}`, 'info');
+            }
+        }
+
+        connectBtn.addEventListener('click', connect);
+        disconnectBtn.addEventListener('click', disconnect);
+        testBtn.addEventListener('click', sendTestMessage);
+
+        // Автоматическое подключение при загрузке страницы
+        window.addEventListener('load', () => {
+            addLog('Страница загружена. Готов к подключению.', 'info');
+        });
+    </script>
+</body>
+</html>

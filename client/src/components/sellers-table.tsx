@@ -18,7 +18,7 @@ interface SellersTableProps {
 export function SellersTable({ sellers, isLoading, sessionId }: SellersTableProps) {
   const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<string>("qualified");
 
   // Filter and search logic
   const filteredSellers = useMemo(() => {

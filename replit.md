@@ -68,7 +68,7 @@
 - `GET /api/logs/:sessionId` - Получить логи
 
 ### WebSocket
-- `ws://localhost:5000/ws` - Real-time обновления
+- `ws://localhost:3000/ws` - Real-time обновления
 
 ## Дизайн-система
 - Темная тема по умолчанию (Material Design principles)
