@@ -41,6 +41,15 @@ export function Header() {
                 История
               </Button>
             </Link>
+            <Link href="/contacts">
+              <Button
+                variant={location === "/contacts" ? "default" : "ghost"}
+                size="sm"
+                data-testid="link-contacts"
+              >
+                Поиск контактов
+              </Button>
+            </Link>
           </nav>
         </div>
         <ThemeToggle />

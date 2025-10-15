@@ -30,6 +30,7 @@ export interface IStorage {
   getSellerWbIdsByConfig(configId: string): Promise<string[]>;
   getProcessedCountByConfig(configId: string): Promise<number>;
   updateSeller(id: string, data: Partial<Seller>): Promise<Seller>;
+  updateSellerByWbId(wbId: string, data: Partial<Seller>): Promise<Seller | undefined>;
   checkSellerExists(sessionId: string, wbId: string): Promise<boolean>;
   checkSellerExistsGlobal(wbId: string): Promise<boolean>;
   
@@ -143,6 +144,15 @@ export class DatabaseStorage implements IStorage {
       .where(eq(sellers.id, id))
       .returning();
     return updated;
+  }
+
+  async updateSellerByWbId(wbId: string, data: Partial<Seller>): Promise<Seller | undefined> {
+    const [updated] = await db
+      .update(sellers)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(sellers.wbId, wbId))
+      .returning();
+    return updated || undefined;
   }
 
   async checkSellerExists(sessionId: string, wbId: string): Promise<boolean> {

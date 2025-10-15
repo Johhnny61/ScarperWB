@@ -30,6 +30,10 @@ export const sellers = pgTable("sellers", {
   salesPerMonth: integer("sales_per_month"),
   meetsThreshold: boolean("meets_threshold").default(false),
   sessionId: varchar("session_id"),
+  // Contacts enrichment
+  contactPhones: text("contact_phones"), // comma-separated phones
+  contactEmails: text("contact_emails"), // comma-separated emails
+  contactsFoundAt: timestamp("contacts_found_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
