@@ -14,6 +14,8 @@ export default function Contacts() {
   const [running, setRunning] = useState(false);
   const [testQuery, setTestQuery] = useState("");
   const [testResult, setTestResult] = useState<any | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [jobStatus, setJobStatus] = useState<any | null>(null);
 
   const { data: configs = [] } = useQuery<any[]>({ queryKey: ["/api/configs"] });
   const { data: sessions = [] } = useQuery<any[]>({ queryKey: ["/api/sessions"] });
@@ -46,12 +48,27 @@ export default function Contacts() {
     if (!innHeader || sample.length === 0) return;
     setRunning(true);
     try {
-      await fetch('/api/contacts/search/uploaded', {
+      const resp = await fetch('/api/contacts/search/uploaded/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rows: sample, innHeader })
       });
-    } finally {
+      const data = await resp.json();
+      setJobId(data.jobId);
+      // start polling
+      const poll = async () => {
+        if (!data.jobId) return;
+        const s = await fetch(`/api/contacts/uploaded/${data.jobId}/status`);
+        const st = await s.json();
+        setJobStatus(st);
+        if (st.status === 'running') {
+          setTimeout(poll, 1000);
+        } else {
+          setRunning(false);
+        }
+      };
+      poll();
+    } catch {
       setRunning(false);
     }
   };
@@ -114,6 +131,17 @@ export default function Contacts() {
                     </SelectContent>
                   </Select>
                   <Button onClick={handleRunUploaded} disabled={!innHeader || running}>{running ? 'Поиск...' : 'Запустить поиск'}</Button>
+                  {jobId && (
+                    <Button variant="outline" onClick={() => { window.location.href = `/api/contacts/uploaded/${jobId}/export`; }} disabled={!jobStatus || jobStatus.status !== 'completed'}>
+                      Экспорт XLSX
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              {jobStatus && (
+                <div className="text-sm text-muted-foreground">
+                  Статус: {jobStatus.status} | Всего: {jobStatus.total} | Обработано: {jobStatus.processed} | Нашли телефоны: {jobStatus.foundPhones} | Нашли email: {jobStatus.foundEmails}
                 </div>
               )}
             </div>

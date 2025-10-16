@@ -59,6 +59,8 @@ export default function Dashboard() {
   
   console.log('[Dashboard] session data:', session, 'loading:', sessionLoading);
 
+  // (удалено) импорт и запуск отдельной кнопкой
+
   // Fetch sellers - queryKey changes trigger automatic refetch
   const { data: sellers = [], isLoading: sellersLoading } = useQuery<Seller[]>({
     queryKey: ["/api/sellers", currentSessionId || "none"],

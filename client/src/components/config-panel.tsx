@@ -16,9 +16,10 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Save, Clock } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 
 const configFormSchema = z.object({
-  searchUrl: z.string().url({ message: "Введите корректный URL" }),
+  searchUrl: z.string().min(1, { message: "Введите запрос (Что ищем?)" }),
   countries: z.string().min(1, { message: "Укажите хотя бы одну страну" }),
   minSalesPerMonth: z.coerce.number().min(1, { message: "Минимум 1" }),
   schedulerEnabled: z.boolean().optional(),
@@ -37,13 +38,24 @@ export function ConfigPanel({ onSave, defaultValues, isLoading }: ConfigPanelPro
   const form = useForm<ConfigFormValues>({
     resolver: zodResolver(configFormSchema),
     defaultValues: {
-      searchUrl: defaultValues?.searchUrl || "https://www.wildberries.ru/catalog/0/search.aspx?search=%D0%BF%D0%BB%D0%B0%D1%82%D1%8C%D1%8F",
-      countries: defaultValues?.countries || "Киргизия, Россия",
+      searchUrl: defaultValues?.searchUrl || "платья",
+      countries: defaultValues?.countries || "Кыргызстан, Россия",
       minSalesPerMonth: defaultValues?.minSalesPerMonth || 500,
       schedulerEnabled: defaultValues?.schedulerEnabled || false,
       scheduleIntervalHours: defaultValues?.scheduleIntervalHours || 24,
     },
   });
+
+  const COUNTRY_OPTIONS = [
+    "Кыргызстан",
+    "Россия",
+    "Албания",
+    "Армения",
+    "Бангладеш",
+    "Беларусь",
+    "Бельгия",
+    "Бенин",
+  ];
 
   function onSubmit(data: ConfigFormValues) {
     onSave(data);
@@ -65,17 +77,17 @@ export function ConfigPanel({ onSave, defaultValues, isLoading }: ConfigPanelPro
               name="searchUrl"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel className="text-sm font-medium">URL поиска</FormLabel>
+                  <FormLabel className="text-sm font-medium">Что ищем?</FormLabel>
                   <FormControl>
                     <Input
-                      placeholder="https://www.wildberries.ru/..."
+                      placeholder="Например: платья"
                       {...field}
                       data-testid="input-search-url"
                       className="font-mono text-sm"
                     />
                   </FormControl>
                   <FormDescription className="text-xs">
-                    Страница Wildberries для поиска товаров
+                    Текст запроса для поиска продавцов
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
@@ -87,16 +99,39 @@ export function ConfigPanel({ onSave, defaultValues, isLoading }: ConfigPanelPro
               name="countries"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel className="text-sm font-medium">Страны производства</FormLabel>
-                  <FormControl>
-                    <Input
-                      placeholder="Киргизия, Россия"
-                      {...field}
-                      data-testid="input-countries"
-                    />
-                  </FormControl>
+                  <FormLabel className="text-sm font-medium">Страны</FormLabel>
+                  <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+                    {COUNTRY_OPTIONS.map((name) => {
+                      const selected = (field.value || "")
+                        .split(",")
+                        .map((s) => s.trim().toLowerCase())
+                        .filter(Boolean)
+                        .includes(name.toLowerCase());
+                      return (
+                        <label key={name} className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                          <Checkbox
+                            checked={selected}
+                            onCheckedChange={(val) => {
+                              const current = (field.value || "")
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean);
+                              let next: string[];
+                              if (val) {
+                                next = Array.from(new Set([...current, name]));
+                              } else {
+                                next = current.filter((n) => n.toLowerCase() !== name.toLowerCase());
+                              }
+                              field.onChange(next.join(", "));
+                            }}
+                          />
+                          <span>{name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
                   <FormDescription className="text-xs">
-                    Список стран через запятую для фильтрации
+                    Отметьте нужные страны
                   </FormDescription>
                   <FormMessage />
                 </FormItem>

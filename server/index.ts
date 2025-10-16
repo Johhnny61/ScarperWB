@@ -1,9 +1,13 @@
 import "dotenv/config";
+import dotenv from "dotenv";
+import path from "path";
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 
 const app = express();
+// Load tokens from Searcher-telegram-bot/.env as well (if present)
+dotenv.config({ path: path.resolve(process.cwd(), "Searcher-telegram-bot/.env") });
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 

@@ -3,10 +3,11 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
+// @ts-ignore - types are optional
 import multer from "multer";
 import type { Request } from "express";
 import { findContactSmart } from "./userbox";
-import { WildberriesScraper } from "./scraper";
+import { WildberriesScraper } from "./scraper.ts";
 import { ScraperScheduler } from "./scheduler";
 import { insertScrapingConfigSchema } from "@shared/schema";
 import { log } from "./vite";
@@ -61,6 +62,76 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Initialize scheduler
   scheduler = new ScraperScheduler(wsClients, broadcast);
   scheduler.start();
+
+  // Helper: загрузить продавцов с WB и импортировать в БД под указанную сессию
+  async function fetchAndImportSellersForSession(config: any, sessionId: string) {
+    const nameToCode: Record<string, number> = {
+      'кыргызстан': 15000126,
+      'киргизия': 15000126,
+      'россия': 15000203,
+      'албания': 15000056,
+      'армения': 15000060,
+      'бангладеш': 15000055,
+      'беларусь': 15001048,
+      'белорусь': 15001048,
+      'бельгия': 15000061,
+      'бенин': 15000057,
+    };
+    const query = String(config.searchUrl || '').trim();
+    const countriesStr = String(config.countries || '').trim();
+    const countryCodes = countriesStr
+      .split(',')
+      .map((s: string) => s.trim().toLowerCase())
+      .map((n: string) => nameToCode[n])
+      .filter(Boolean) as number[];
+
+    log(`[import] query="${query}" codes=[${countryCodes.join(',')}]`, 'scraper');
+    try {
+      const startLog = await storage.createLog({ sessionId, level: 'info', message: `[import] start: query="${query}" codes=[${countryCodes.join(',')}]`, timestamp: new Date() });
+      broadcast({ type: 'log', sessionId, data: startLog });
+    } catch {}
+    if (!query || countryCodes.length === 0) {
+      await storage.createLog({ sessionId, level: 'error', message: `Импорт пропущен: пустой запрос или не выбраны страны`, timestamp: new Date() });
+      return 0;
+    }
+
+    const aggregated: Map<number, { id: number; name: string }> = new Map();
+    const encodedQuery = encodeURIComponent(query);
+    const baseUrl = "https://u-search.wb.ru/exactmatch/sng/common/v18/search";
+    for (const code of countryCodes) {
+      const url = `${baseUrl}?ab_testing=false&appType=1&curr=rub&dest=286&f14177451=${code}&filters=ffsupplier&hide_dflags=131072&hide_dtype=11&lang=ru&query=${encodedQuery}&resultset=filters&spp=30&suppressSpellcheck=false`;
+      log(`[import] WB request: ${url}`, 'scraper');
+      const resp = await fetch(url, { method: 'GET' });
+      if (!resp.ok) throw new Error(`WB request failed (${resp.status})`);
+      const json = await resp.json();
+      const filters = json?.data?.filters || [];
+      const supplier = Array.isArray(filters) ? filters.find((f: any) => f.key === 'fsupplier') : null;
+      const items = supplier?.items || [];
+      for (const it of items) {
+        if (it?.id && it?.name) {
+          if (!aggregated.has(it.id)) aggregated.set(it.id, { id: it.id, name: String(it.name).trim() });
+        }
+      }
+    }
+
+    const fs = await import('fs');
+    const combined = { metadata: { query, countryCodes }, data: { filters: [{ name: 'Продавец', key: 'fsupplier', maxselect: 20, items: Array.from(aggregated.values()) }] } };
+    fs.writeFileSync('server/sellers.txt', JSON.stringify(combined), 'utf-8');
+    log(`[import] saved server/sellers.txt with ${aggregated.size} sellers`, 'scraper');
+    try {
+      const savedLog = await storage.createLog({ sessionId, level: 'info', message: `[import] saved sellers.txt with ${aggregated.size} sellers`, timestamp: new Date() });
+      broadcast({ type: 'log', sessionId, data: savedLog });
+    } catch {}
+
+    let imported = 0;
+    for (const s of Array.from(aggregated.values())) {
+      const inserted = await storage.createSeller({ wbId: String(s.id), wbName: s.name, sessionId } as any);
+      if (!inserted) await storage.updateSellerByWbId(String(s.id), { sessionId }); else imported++;
+    }
+    const doneLog = await storage.createLog({ sessionId, level: 'info', message: `Импортировано продавцов: ${imported}`, timestamp: new Date() });
+    broadcast({ type: 'log', sessionId, data: doneLog });
+    return imported;
+  }
 
   // GET /api/config - Get latest configuration
   app.get("/api/config", async (req, res) => {
@@ -125,10 +196,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Start scraping in background
       (async () => {
         try {
-          await activeScraper!.start({
-            sessionId: session.id,
-            config,
-            onLog: async (level, message) => {
+          const runCommonCallbacks = {
+            onLog: async (level: any, message: string) => {
               const log = await storage.createLog({
                 sessionId: session.id,
                 level,
@@ -137,7 +206,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               });
               broadcast({ type: 'log', sessionId: session.id, data: log });
             },
-            onProgress: async (data) => {
+            onProgress: async (data: any) => {
               await storage.updateSession(session.id, {
                 totalSellers: data.totalSellers,
                 processedSellers: data.processedSellers,
@@ -145,8 +214,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
               });
               broadcast({ type: 'session_update', sessionId: session.id });
               broadcast({ type: 'seller_update', sessionId: session.id });
-            },
-          });
+            }
+          };
+
+          if (lastSession && lastSession.status !== 'completed') {
+            // Резюмируем: если продавцов нет — импорт, затем стандартный старт
+            const existing = await storage.getSellersBySession(session.id);
+            if (!existing || existing.length === 0) {
+              await fetchAndImportSellersForSession(config, session.id);
+            }
+          } else {
+            // Новая конфигурация: импорт перед стартом
+            await fetchAndImportSellersForSession(config, session.id);
+          }
+
+          // Унифицированный запуск скрапера (сам обрабатывает из БД)
+          await activeScraper!.start({
+            sessionId: session.id,
+            config: config as any,
+            ...runCommonCallbacks,
+          } as any);
 
           // Mark as completed
           await storage.updateSession(session.id, {
@@ -196,6 +283,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(500).json({ message: error.message });
     }
   });
+
+  // (удалено) отдельный импорт и запуск
 
   // POST /api/scraping/stop - Stop scraping
   app.post("/api/scraping/stop", async (req, res) => {
@@ -367,7 +456,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // POST /api/contacts/upload - Upload XLSX file and return parsed INNs by chosen header
-  app.post("/api/contacts/upload", upload.single('file'), async (req: Request, res) => {
+  app.post("/api/contacts/upload", upload.single('file'), async (req: any, res) => {
     try {
       if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
       const XLSX = await import('xlsx');
@@ -388,9 +477,124 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // expected body: { rows: any[], innHeader: string }
       const { rows, innHeader } = req.body as { rows: any[]; innHeader: string };
       if (!rows?.length || !innHeader) return res.status(400).json({ message: 'rows and innHeader required' });
-      // Placeholder enrichment: just return rows with empty contacts
-      const enriched = rows.map(r => ({ ...r, contactPhones: '', contactEmails: '' }));
+      const enriched = [] as any[];
+      for (const r of rows) {
+        const q = String(r[innHeader] || '').trim();
+        if (!q) { enriched.push({ ...r, contactPhones: '', contactEmails: '' }); continue; }
+        try {
+          const result = await findContactSmart(q);
+          const phones = result?.found && Array.isArray(result.result?.phone) ? result.result.phone.join(', ') : '';
+          const emails = result?.found && Array.isArray(result.result?.email) ? result.result.email.join(', ') : '';
+          enriched.push({ ...r, contactPhones: phones, contactEmails: emails });
+        } catch {
+          enriched.push({ ...r, contactPhones: '', contactEmails: '' });
+        }
+      }
       res.json({ count: enriched.length, rows: enriched });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // In-memory jobs for uploaded enrichment
+  type UploadJob = {
+    id: string;
+    createdAt: Date;
+    status: "running" | "completed" | "error";
+    total: number;
+    processed: number;
+    foundPhones: number;
+    foundEmails: number;
+    errorMessage?: string;
+    headers: string[];
+    rows: any[]; // enriched rows stored here when done (or progressively if needed)
+  };
+  const uploadedJobs = new Map<string, UploadJob>();
+
+  // POST /api/contacts/search/uploaded/start - start async enrichment job
+  app.post("/api/contacts/search/uploaded/start", async (req, res) => {
+    try {
+      const { rows, innHeader } = req.body as { rows: any[]; innHeader: string };
+      if (!rows?.length || !innHeader) return res.status(400).json({ message: 'rows and innHeader required' });
+      const jobId = Math.random().toString(36).slice(2);
+      const job: UploadJob = {
+        id: jobId,
+        createdAt: new Date(),
+        status: "running",
+        total: rows.length,
+        processed: 0,
+        foundPhones: 0,
+        foundEmails: 0,
+        headers: Object.keys(rows[0] || {}),
+        rows: [],
+      };
+      uploadedJobs.set(jobId, job);
+
+      // Run async
+      (async () => {
+        try {
+          for (const r of rows) {
+            const q = String(r[innHeader] || '').trim();
+            let phones = '';
+            let emails = '';
+            if (q) {
+              try {
+                const result = await findContactSmart(q);
+                if (result?.found) {
+                  if (Array.isArray(result.result?.phone)) phones = result.result.phone.join(', ');
+                  if (Array.isArray(result.result?.email)) emails = result.result.email.join(', ');
+                }
+              } catch {}
+            }
+            if (phones) job.foundPhones++;
+            if (emails) job.foundEmails++;
+            job.rows.push({ ...r, contactPhones: phones, contactEmails: emails });
+            job.processed++;
+          }
+          job.status = "completed";
+        } catch (e: any) {
+          job.status = "error";
+          job.errorMessage = e?.message || String(e);
+        }
+      })();
+
+      res.json({ jobId, total: job.total });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // GET /api/contacts/uploaded/:jobId/status - poll status
+  app.get("/api/contacts/uploaded/:jobId/status", async (req, res) => {
+    const job = uploadedJobs.get(req.params.jobId);
+    if (!job) return res.status(404).json({ message: 'Job not found' });
+    res.json({
+      id: job.id,
+      status: job.status,
+      total: job.total,
+      processed: job.processed,
+      foundPhones: job.foundPhones,
+      foundEmails: job.foundEmails,
+      errorMessage: job.errorMessage,
+      createdAt: job.createdAt,
+    });
+  });
+
+  // GET /api/contacts/uploaded/:jobId/export - download enriched XLSX
+  app.get("/api/contacts/uploaded/:jobId/export", async (req, res) => {
+    try {
+      const job = uploadedJobs.get(req.params.jobId);
+      if (!job) return res.status(404).json({ message: 'Job not found' });
+      if (job.status !== 'completed') return res.status(400).json({ message: 'Job is not completed' });
+      const XLSX = await import('xlsx');
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(job.rows);
+      ws['!cols'] = (job.headers || []).map(() => ({ wch: 20 }));
+      XLSX.utils.book_append_sheet(wb, ws, 'Enriched');
+      const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="contacts_${job.id}.xlsx"`);
+      res.send(buf);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

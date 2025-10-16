@@ -1,0 +1,8 @@
+{
+  "name": "undefined",
+  "query": "preset=10202356",
+  "shardKey": "presets/bucket_11225",
+  "filters": "xsubject;dlvr;brand;price;kind;color;wbsize;season;consists",
+  "rs": 100,
+  "rmi": "5"
+}

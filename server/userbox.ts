@@ -1,14 +1,28 @@
 import axios, { AxiosInstance } from "axios";
+import dotenv from "dotenv";
+import path from "path";
 
-const USERBOX_URL = process.env.USERBOX_URL as string;
-const USERBOX_BEARER_TOKEN = process.env.USERBOX_BEARER_TOKEN as string;
+// Ensure env from Searcher-telegram-bot/.env is loaded even if import order differs
+dotenv.config();
+dotenv.config({ path: path.resolve(process.cwd(), "Searcher-telegram-bot/.env") });
+
+let USERBOX_URL = process.env.USERBOX_URL as string | undefined;
+let USERBOX_BEARER_TOKEN = process.env.USERBOX_BEARER_TOKEN as string | undefined;
 const MAX_SEARCH_SOURCES = parseInt(process.env.MAX_SEARCH_SOURCES || "5", 10);
 
 function createClient(): AxiosInstance {
+  if (!USERBOX_URL || !/^https?:\/\//i.test(USERBOX_URL)) {
+    throw new Error("USERBOX_URL is not set or invalid. Configure it in Searcher-telegram-bot/.env");
+  }
+  if (!USERBOX_BEARER_TOKEN) {
+    throw new Error("USERBOX_BEARER_TOKEN is not set. Configure it in Searcher-telegram-bot/.env");
+  }
+  console.log(`[userbox] init baseURL=${USERBOX_URL}`);
   const api = axios.create({ baseURL: USERBOX_URL });
   api.interceptors.request.use((config) => {
     config.headers = config.headers || {};
     config.headers.Authorization = `Bearer ${USERBOX_BEARER_TOKEN}`;
+    console.log(`[userbox] -> ${config.method?.toUpperCase()} ${config.baseURL}${config.url} params=${JSON.stringify(config.params || {})}`);
     return config;
   });
   return api;
@@ -49,7 +63,7 @@ async function getSchemaFields(database: string, collection: string) {
       hasEmail: emailFieldCandidates.some((f) => fields.includes(f)),
     };
   } catch (e: any) {
-    console.error(`Error schema ${database}/${collection}:`, e.message || e);
+    console.error(`[userbox] schema error ${database}/${collection}:`, e?.response?.data || e.message || e);
     return { hasPhone: false, hasEmail: false };
   }
 }
@@ -67,11 +81,14 @@ async function performParallelSearch(sources: { database: string; collection: st
     if (r.status === "rejected") {
       const err: any = r.reason;
       if (err?.response?.data?.error?.code === 4) {
+        console.warn(`[userbox] balance empty while searching '${query}'`);
         return { balanceError: { found: false, error: true, message: "Баланс пустой" }, phone: [], email: [], name: [] };
       }
+      console.warn(`[userbox] search rejected '${query}':`, err?.response?.data || err.message || err);
       continue;
     }
     const items = (r.value.data?.data?.items || []) as any[];
+    console.log(`[userbox] search ok '${query}', items=${items.length}`);
     for (const entry of items) {
       const phone = entry.phone || entry.phones || entry.mobile || null;
       const email = entry.email || entry.emails || entry.mail || null;
@@ -81,24 +98,29 @@ async function performParallelSearch(sources: { database: string; collection: st
       if (name) namesArray.push(String(name));
     }
   }
+  console.log(`[userbox] aggregated for '${query}': phones=${phoneArray.length}, emails=${emailArray.length}, names=${namesArray.length}`);
   return { phone: phoneArray, email: emailArray, name: namesArray, balanceError: null };
 }
 
 export async function findContactSmart(query: string) {
+  console.log(`[userbox] findContactSmart q='${query}'`);
   const explain = await api.get(`/v1/explain`, { params: { q: query } });
   const count: number = explain.data?.data?.count || 0;
+  console.log(`[userbox] explain count=${count}`);
   if (count === 0) return { found: false };
   const allSources = (explain.data?.data?.items || []).map((i: any) => ({ database: i.source.database, collection: i.source.collection }));
   const schemaInfos = await Promise.all(
     allSources.map(async (src: any) => ({ ...src, ...(await getSchemaFields(src.database, src.collection)) }))
   );
   const phoneSources = schemaInfos.filter((s: any) => s.hasPhone).slice(0, MAX_SEARCH_SOURCES);
+  console.log(`[userbox] phoneSources=${phoneSources.length} MAX=${MAX_SEARCH_SOURCES}`);
   let results = await performParallelSearch(phoneSources, query);
   if (results.balanceError) return results.balanceError;
   if (results.phone.length > 0) return { found: true, result: { phone: results.phone, email: results.email, name: results.name } };
   const emailSources = schemaInfos.filter((s: any) => s.hasEmail).slice(0, MAX_SEARCH_SOURCES);
   const known = new Set(phoneSources.map((s: any) => `${s.database}/${s.collection}`));
   const uniqueEmailSources = emailSources.filter((s: any) => !known.has(`${s.database}/${s.collection}`));
+  console.log(`[userbox] emailSources=${emailSources.length} unique=${uniqueEmailSources.length}`);
   if (uniqueEmailSources.length > 0) {
     const r2 = await performParallelSearch(uniqueEmailSources, query);
     if (r2.balanceError) return r2.balanceError;
@@ -106,6 +128,7 @@ export async function findContactSmart(query: string) {
     results.name.push(...r2.name);
   }
   if (results.email.length > 0) return { found: true, result: { email: results.email, phone: [], name: results.name } };
+  console.log(`[userbox] nothing found for '${query}'`);
   return { found: false };
 }
 
