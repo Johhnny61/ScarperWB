@@ -26,6 +26,7 @@ interface SellerFromList {
 interface ScraperOptions {
   sessionId: string;
   config: CustomConfig; 
+  sellersList?: SellerFromList[]; // Опциональный прямой список продавцов
   onLog: (level: "info" | "success" | "warning" | "error", message: string) => void;
   onProgress: (data: { totalSellers: number; processedSellers: number; qualifiedSellers: number }) => void;
 }
@@ -53,48 +54,56 @@ export class WildberriesScraper {
   private workerPage: Page | null = null;
   private shouldStop = false;
 
-  // --- МЕТОД: ЗАПУСК (С АВТОМАТИЧЕСКИМ СОЗДАНИЕМ XLSX) ---
-  async start(options: ScraperOptions) {
-    const { onLog, config } = options;
-    this.log(onLog, "info", "🚀 ========== СТАРТ КОНВЕЙЕРА КВАЛИФИКАЦИИ ПРОДАВЦОВ ==========");
-    
-    const rawFilePath = SELLERS_RAW_FILE_PATH(config.id);
-    const xlsxFilePath = SELLERS_XLSX_FILE_PATH(config.id);
-    let sellersToProcess: SellerFromList[] = [];
-    
-    try {
-        // =========================================================================
-        // 1) ЧТЕНИЕ/СОЗДАНИЕ СПИСКА ПРОДАВЦОВ
-        // =========================================================================
+  // --- МЕТОД: ЗАПУСК (С ПОДДЕРЖКОЙ ПРЯМОГО СПИСКА) ---
+  async start(options: ScraperOptions) {
+    const { onLog, config, sellersList } = options;
+    this.log(onLog, "info", "🚀 ========== СТАРТ КОНВЕЙЕРА КВАЛИФИКАЦИИ ПРОДАВЦОВ ==========");
+    
+    let sellersToProcess: SellerFromList[] = [];
+    
+    try {
+        // =========================================================================
+        // 1) ОПРЕДЕЛЕНИЕ СПИСКА ПРОДАВЦОВ
+        // =========================================================================
 
-        if (fs.existsSync(xlsxFilePath)) {
-            // Сценарий А: XLSX существует -> загружаем и продолжаем
-            this.log(onLog, "info", `📦 Найден локальный файл ${xlsxFilePath}. Загрузка списка продавцов для обработки...`);
-            sellersToProcess = this.loadSellersFromXLSX(xlsxFilePath, onLog);
-        } else {
-            // Сценарий Б: XLSX отсутствует -> создаем его
-            
-            // 1. Проверяем/Создаем сырой JSON файл (через API)
-            if (!fs.existsSync(rawFilePath)) {
-                this.log(onLog, "info", "🔍 XLSX не найден. Сырой JSON не найден. Выполняется API-запрос...");
-                await this.fetchAndSaveSellersToRawFile(config, onLog, rawFilePath);
-            } else {
-                this.log(onLog, "info", "🔍 XLSX не найден. Сырой JSON найден. Начинаем конвертацию...");
-            }
+        if (sellersList && sellersList.length > 0) {
+            // Сценарий А: Список продавцов передан напрямую
+            this.log(onLog, "info", `📋 Получен список из ${sellersList.length} продавцов для обработки`);
+            sellersToProcess = sellersList;
+        } else {
+            // Сценарий Б: Загрузка из XLSX файлов (старая логика)
+            const rawFilePath = SELLERS_RAW_FILE_PATH(config.id);
+            const xlsxFilePath = SELLERS_XLSX_FILE_PATH(config.id);
+            
+            if (fs.existsSync(xlsxFilePath)) {
+                // XLSX существует -> загружаем и продолжаем
+                this.log(onLog, "info", `📦 Найден локальный файл ${xlsxFilePath}. Загрузка списка продавцов для обработки...`);
+                sellersToProcess = this.loadSellersFromXLSX(xlsxFilePath, onLog);
+            } else {
+                // XLSX отсутствует -> создаем его
+                
+                // 1. Проверяем/Создаем сырой JSON файл (через API)
+                if (!fs.existsSync(rawFilePath)) {
+                    this.log(onLog, "info", "🔍 XLSX не найден. Сырой JSON не найден. Выполняется API-запрос...");
+                    await this.fetchAndSaveSellersToRawFile(config, onLog, rawFilePath);
+                } else {
+                    this.log(onLog, "info", "🔍 XLSX не найден. Сырой JSON найден. Начинаем конвертацию...");
+                }
 
-            // 2. Конвертируем сырой JSON в XLSX
-            this.processRawSellersData(rawFilePath, xlsxFilePath, onLog); 
-            
-            // 3. Загружаем из только что созданного XLSX
-            sellersToProcess = this.loadSellersFromXLSX(xlsxFilePath, onLog);
-        }
-        
-        if (sellersToProcess.length === 0) {
-            this.log(onLog, "warning", "⚠️ Список продавцов для обработки пуст. Завершение работы.");
-            return;
-        }
+                // 2. Конвертируем сырой JSON в XLSX
+                this.processRawSellersData(rawFilePath, xlsxFilePath, onLog); 
+                
+                // 3. Загружаем из только что созданного XLSX
+                sellersToProcess = this.loadSellersFromXLSX(xlsxFilePath, onLog);
+            }
+        }
+        
+        if (sellersToProcess.length === 0) {
+            this.log(onLog, "warning", "⚠️ Список продавцов для обработки пуст. Завершение работы.");
+            return;
+        }
 
-        const finalSellersList = sellersToProcess;
+        const finalSellersList = sellersToProcess;
             
         this.log(onLog, "success", `✅ Найдено ${finalSellersList.length} продавцов. Начинаем квалификацию.`);
         

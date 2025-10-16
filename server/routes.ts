@@ -63,8 +63,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   scheduler = new ScraperScheduler(wsClients, broadcast);
   scheduler.start();
 
-  // Helper: загрузить продавцов с WB и импортировать в БД под указанную сессию
-  async function fetchAndImportSellersForSession(config: any, sessionId: string) {
+  // Helper: загрузить продавцов с WB и вернуть список для обработки
+  async function fetchSellersListFromAPI(config: any, sessionId: string): Promise<Array<{ wbId: string; wbName: string }>> {
     const nameToCode: Record<string, number> = {
       'кыргызстан': 15000126,
       'киргизия': 15000126,
@@ -85,14 +85,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       .map((n: string) => nameToCode[n])
       .filter(Boolean) as number[];
 
-    log(`[import] query="${query}" codes=[${countryCodes.join(',')}]`, 'scraper');
+    log(`[fetch] query="${query}" codes=[${countryCodes.join(',')}]`, 'scraper');
     try {
-      const startLog = await storage.createLog({ sessionId, level: 'info', message: `[import] start: query="${query}" codes=[${countryCodes.join(',')}]`, timestamp: new Date() });
+      const startLog = await storage.createLog({ sessionId, level: 'info', message: `[fetch] Получение списка продавцов: query="${query}" codes=[${countryCodes.join(',')}]`, timestamp: new Date() });
       broadcast({ type: 'log', sessionId, data: startLog });
     } catch {}
     if (!query || countryCodes.length === 0) {
-      await storage.createLog({ sessionId, level: 'error', message: `Импорт пропущен: пустой запрос или не выбраны страны`, timestamp: new Date() });
-      return 0;
+      await storage.createLog({ sessionId, level: 'error', message: `Ошибка: пустой запрос или не выбраны страны`, timestamp: new Date() });
+      return [];
     }
 
     const aggregated: Map<number, { id: number; name: string }> = new Map();
@@ -100,7 +100,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const baseUrl = "https://u-search.wb.ru/exactmatch/sng/common/v18/search";
     for (const code of countryCodes) {
       const url = `${baseUrl}?ab_testing=false&appType=1&curr=rub&dest=286&f14177451=${code}&filters=ffsupplier&hide_dflags=131072&hide_dtype=11&lang=ru&query=${encodedQuery}&resultset=filters&spp=30&suppressSpellcheck=false`;
-      log(`[import] WB request: ${url}`, 'scraper');
+      log(`[fetch] WB request: ${url}`, 'scraper');
       const resp = await fetch(url, { method: 'GET' });
       if (!resp.ok) throw new Error(`WB request failed (${resp.status})`);
       const json = await resp.json();
@@ -117,20 +117,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const fs = await import('fs');
     const combined = { metadata: { query, countryCodes }, data: { filters: [{ name: 'Продавец', key: 'fsupplier', maxselect: 20, items: Array.from(aggregated.values()) }] } };
     fs.writeFileSync('server/sellers.txt', JSON.stringify(combined), 'utf-8');
-    log(`[import] saved server/sellers.txt with ${aggregated.size} sellers`, 'scraper');
+    log(`[fetch] saved server/sellers.txt with ${aggregated.size} sellers`, 'scraper');
     try {
-      const savedLog = await storage.createLog({ sessionId, level: 'info', message: `[import] saved sellers.txt with ${aggregated.size} sellers`, timestamp: new Date() });
+      const savedLog = await storage.createLog({ sessionId, level: 'info', message: `[fetch] Получено ${aggregated.size} продавцов для обработки`, timestamp: new Date() });
       broadcast({ type: 'log', sessionId, data: savedLog });
     } catch {}
 
-    let imported = 0;
-    for (const s of Array.from(aggregated.values())) {
-      const inserted = await storage.createSeller({ wbId: String(s.id), wbName: s.name, sessionId } as any);
-      if (!inserted) await storage.updateSellerByWbId(String(s.id), { sessionId }); else imported++;
-    }
-    const doneLog = await storage.createLog({ sessionId, level: 'info', message: `Импортировано продавцов: ${imported}`, timestamp: new Date() });
-    broadcast({ type: 'log', sessionId, data: doneLog });
-    return imported;
+    // Возвращаем список продавцов для дальнейшей обработки скрапером
+    const sellersList = Array.from(aggregated.values()).map(s => ({
+      wbId: String(s.id),
+      wbName: s.name
+    }));
+    
+    return sellersList;
   }
 
   // GET /api/config - Get latest configuration
@@ -217,21 +216,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
             }
           };
 
-          if (lastSession && lastSession.status !== 'completed') {
-            // Резюмируем: если продавцов нет — импорт, затем стандартный старт
-            const existing = await storage.getSellersBySession(session.id);
-            if (!existing || existing.length === 0) {
-              await fetchAndImportSellersForSession(config, session.id);
-            }
-          } else {
-            // Новая конфигурация: импорт перед стартом
-            await fetchAndImportSellersForSession(config, session.id);
+          // Получаем список продавцов из API
+          const sellersList = await fetchSellersListFromAPI(config, session.id);
+          
+          if (sellersList.length === 0) {
+            throw new Error('Не удалось получить список продавцов из API');
           }
 
-          // Унифицированный запуск скрапера (сам обрабатывает из БД)
+          // Запуск скрапера с прямым списком продавцов (теперь он будет добавлять их в БД после обработки)
           await activeScraper!.start({
             sessionId: session.id,
             config: config as any,
+            sellersList: sellersList,
             ...runCommonCallbacks,
           } as any);
 
